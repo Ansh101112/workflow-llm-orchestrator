@@ -12,9 +12,12 @@
 
 import { MemoryWorkspace } from '../src/tools/workspace.ts';
 import { PLANNER_SYSTEM_PROMPT } from '../src/planner/planner.ts';
+import { VERIFIER_SYSTEM_PROMPT } from '../src/verifier/verifier.ts';
+import { REPLANNER_SYSTEM_PROMPT } from '../src/replanner/replanner.ts';
 import { SUITE } from '../evals/suite.ts';
 import {
-  BASELINES, DEFAULT_VARIANT, ALL_TOOLS, normalizeVariant, type Variant,
+  BASELINES, DEFAULT_VARIANT, ALL_TOOLS, normalizeVariant, tasksFor, fixturesFor,
+  type Variant,
 } from '../evals/variants.ts';
 import {
   runTask, makeRegistry, orchestratorFor, render, summarize,
@@ -67,8 +70,17 @@ export function meta() {
 
     baselines: BASELINES,
     defaults: DEFAULT_VARIANT,
-    plannerPrompt: PLANNER_SYSTEM_PROMPT,
+    prompts: {
+      planner: PLANNER_SYSTEM_PROMPT,
+      verifier: VERIFIER_SYSTEM_PROMPT,
+      replanner: REPLANNER_SYSTEM_PROMPT,
+    },
   };
+}
+
+/** Every task a configuration will run, shipped plus its own. Used by the UI. */
+export function tasksOf(rawVariant: unknown) {
+  return tasksFor(normalizeVariant(rawVariant));
 }
 
 /** Run one eval task against one configuration, with the full run attached. */
@@ -78,7 +90,8 @@ export async function runHarnessTask(
   apiKey?: string,
 ): Promise<TaskOutcome> {
   const variant = normalizeVariant(rawVariant);
-  const task = SUITE.tasks.find((t) => t.id === taskId);
+  // Looked up across the variant's own tasks too, not just the shipped suite.
+  const task = tasksFor(variant).find((t) => t.id === taskId);
   if (!task) throw new Error(`unknown task "${taskId}"`);
   requireKey(variant, apiKey);
 
@@ -109,7 +122,7 @@ export async function runGoal(rawVariant: unknown, goal: string, apiKey?: string
   requireKey(variant, apiKey);
 
   const workspace = new MemoryWorkspace();
-  await workspace.reset(SUITE.fixtures.files);
+  await workspace.reset(fixturesFor(variant));
   const run = await orchestratorFor(variant, workspace, apiKey).run(trimmed);
 
   return { run, answer: render(run.answer), workspace: await workspace.snapshot() };

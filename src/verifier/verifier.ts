@@ -44,10 +44,15 @@ export type VerifierMode = 'full' | 'structural' | 'off';
 export class Verifier {
   private readonly llm: LLMProvider;
   private readonly mode: VerifierMode;
+  private readonly system: string;
 
-  constructor(llm: LLMProvider, mode: VerifierMode = 'full') {
+  constructor(llm: LLMProvider, mode: VerifierMode = 'full', systemPrompt?: string) {
     this.llm = llm;
     this.mode = mode;
+    // Overridable for the same reason the planner prompt is: how strict the
+    // judge is told to be is a design choice, and a choice you cannot vary is
+    // a choice you cannot measure.
+    this.system = systemPrompt?.trim() || SYSTEM;
   }
 
   // The cheap checks. Returns null if it can't tell either way,
@@ -106,7 +111,7 @@ export class Verifier {
     const rendered = typeof output === 'string' ? output : JSON.stringify(output, null, 2);
     const res = await this.llm.complete(
       [
-        { role: 'system', content: SYSTEM },
+        { role: 'system', content: this.system },
         {
           role: 'user',
           content:
@@ -139,3 +144,6 @@ function clamp(n: number): number {
 function truncate(s: string, n: number): string {
   return s.length <= n ? s : `${s.slice(0, n)}\n...[truncated ${s.length - n} chars]`;
 }
+
+// Exported so a caller can show the default as an editable starting point.
+export { SYSTEM as VERIFIER_SYSTEM_PROMPT };

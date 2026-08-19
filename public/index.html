@@ -229,20 +229,62 @@
         </fieldset>
 
         <fieldset class="card">
-          <legend>Planner prompt</legend>
+          <legend>Stage prompts <em class="legend-note">this is where a wrapper's own behaviour lives</em></legend>
           <p class="note">
-            Leave this untouched to use the built-in prompt. Editing it is the cheapest experiment
-            available: change the instructions, rerun the suite, read the delta.
+            Three LLM calls happen in a run and each takes its own instructions. Swap any of them,
+            rerun the suite, read the delta. Leave one untouched to use the built-in.
           </p>
-          <textarea name="plannerSystemPrompt" rows="10" spellcheck="false"></textarea>
+          <div class="subtabs prompt-tabs">
+            <button type="button" class="subtab is-active" data-prompt="planner">Planner</button>
+            <button type="button" class="subtab" data-prompt="verifier">Verifier</button>
+            <button type="button" class="subtab" data-prompt="replanner">Replanner</button>
+          </div>
+          <div class="prompt-pane is-active" data-prompt="planner">
+            <p class="note">Turns the goal into a plan. The single biggest lever on plan quality.</p>
+            <textarea name="plannerSystemPrompt" rows="12" spellcheck="false"></textarea>
+          </div>
+          <div class="prompt-pane" data-prompt="verifier" hidden>
+            <p class="note">Judges whether an output actually satisfies what the step promised.</p>
+            <textarea name="verifierSystemPrompt" rows="12" spellcheck="false"></textarea>
+          </div>
+          <div class="prompt-pane" data-prompt="replanner" hidden>
+            <p class="note">Gets the failure and returns a corrected plan, keeping what worked.</p>
+            <textarea name="replannerSystemPrompt" rows="12" spellcheck="false"></textarea>
+          </div>
           <div class="row-actions">
-            <button type="button" class="btn btn-ghost btn-sm" id="reset-prompt">Restore default prompt</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="reset-prompt">Restore this prompt</button>
           </div>
         </fieldset>
 
         <fieldset class="card">
           <legend>Tasks to run</legend>
           <div id="task-list" class="task-list"></div>
+        </fieldset>
+
+        <fieldset class="card">
+          <legend>Your own tasks <em class="legend-note">test the workflow you actually care about</em></legend>
+          <p class="note">
+            The five tasks above measure this engine. These measure yours. Give a goal and how a
+            correct answer is recognised &mdash; grading is a deterministic check, never a model,
+            because an eval that grades itself with an LLM is measuring the grader too.
+          </p>
+          <div id="custom-tasks"></div>
+          <div class="row-actions">
+            <button type="button" class="btn btn-ghost btn-sm" id="add-task">Add a task</button>
+          </div>
+        </fieldset>
+
+        <fieldset class="card">
+          <legend>Your own files <em class="legend-note">seeded into the workspace before every task</em></legend>
+          <p class="note">
+            Anything here is written into the sandbox before each run, so your tasks have something
+            to read. The workspace is wiped and re-seeded between tasks, so no run can contaminate
+            the next.
+          </p>
+          <div id="custom-fixtures"></div>
+          <div class="row-actions">
+            <button type="button" class="btn btn-ghost btn-sm" id="add-fixture">Add a file</button>
+          </div>
         </fieldset>
       </form>
 

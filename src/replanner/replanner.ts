@@ -41,11 +41,13 @@ export class Replanner {
   private readonly llm: LLMProvider;
   private readonly registry: ToolRegistry;
   private readonly maxSteps: number;
+  private readonly system: string;
 
-  constructor(llm: LLMProvider, registry: ToolRegistry, maxSteps = 12) {
+  constructor(llm: LLMProvider, registry: ToolRegistry, maxSteps = 12, systemPrompt?: string) {
     this.llm = llm;
     this.registry = registry;
     this.maxSteps = maxSteps;
+    this.system = systemPrompt?.trim() || SYSTEM;
   }
 
   async replan(
@@ -80,7 +82,7 @@ export class Replanner {
     ].filter(Boolean).join('\n\n');
 
     const res = await this.llm.complete(
-      [{ role: 'system', content: SYSTEM }, { role: 'user', content }],
+      [{ role: 'system', content: this.system }, { role: 'user', content }],
       { json: true, temperature: 0 },
     );
 
@@ -115,3 +117,6 @@ function canonical(plan: Plan): string {
     finalStep: plan.finalStep,
   });
 }
+
+// Exported so a caller can show the default as an editable starting point.
+export { SYSTEM as REPLANNER_SYSTEM_PROMPT };

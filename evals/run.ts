@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { SUITE } from './suite.ts';
 import { NodeWorkspace } from '../src/tools/nodeWorkspace.ts';
 import { runTask, summarize, type TaskOutcome } from './harness.ts';
-import { BASELINES, DEFAULT_VARIANT, type Variant } from './variants.ts';
+import { BASELINES, DEFAULT_VARIANT, tasksFor, type Variant } from './variants.ts';
 
 /**
  * Eval harness, command line front end.
@@ -101,7 +101,7 @@ async function main() {
     model: flag('model', '') || base.model,
   };
 
-  const tasks = SUITE.tasks.filter((t) => variant.tasks.includes(t.id));
+  const tasks = tasksFor(variant);
   console.log(`variant: ${variant.id}  provider: ${variant.provider}  tasks: ${tasks.length}  repeat: ${repeat}`);
 
   const outcomes: TaskOutcome[] = [];

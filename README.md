@@ -52,7 +52,16 @@ JavaScript running in the tab. It is not a scaled-down copy for demo purposes:
 `web/browser.ts` imports the same `evals/harness.ts` the CLI does and hands it a
 `MemoryWorkspace` instead of a directory. That is the entire difference.
 
-You get the scorecard, and you can open any task and see:
+Press run and you watch it happen: the plan graph draws itself, each node lights
+up as that step executes, an edge flows when data passes between steps, a node
+turns red the moment the verifier rejects it, and anything stuck behind a failed
+dependency greys out instead of silently vanishing. On a replan the graph swaps
+to the corrected plan and keeps going.
+
+Every frame is a trace event the run actually emitted. The run itself finishes
+in milliseconds — the pacing exists so it can be watched, and the panel says so.
+
+Afterwards you can open any task and see:
 
 - the **plan graph** for every attempt, including the one that got thrown away
 - every **step**: arguments as planned, actual output, timing, retries, and what
@@ -60,6 +69,24 @@ You get the scorecard, and you can open any task and see:
 - the full **trace**, every event with its timestamp
 - the **workspace** afterwards, so a step that claims it wrote a file has to
   prove it
+
+### Testing your own workflow, not mine
+
+The five shipped tasks measure this engine. To measure yours:
+
+- **Swap any of the three prompts.** A run makes three kinds of LLM call —
+  planner, verifier, replanner — and each takes its own instructions. All three
+  are editable. This is where a wrapper's actual behaviour lives.
+- **Bring your own tasks.** Give a goal and how a correct answer is recognised
+  (a number within a tolerance, an exact string, a regex, or just non-empty),
+  plus optionally a file the run must have written. Grading is a deterministic
+  check, never a model — an eval that grades itself with an LLM is measuring the
+  grader as much as the system.
+- **Bring your own files.** Anything you add is seeded into the sandbox before
+  every task, so your goals have something real to read.
+- **Restrict the toolbox.** The planner is shown exactly the tools you leave
+  enabled and nothing else, so you can find out what it does when the obvious
+  tool is missing.
 
 Configurations save to your browser and get a share link that reproduces the
 exact run, because under the mock provider the suite is deterministic — the same

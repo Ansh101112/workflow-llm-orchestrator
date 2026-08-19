@@ -6,7 +6,7 @@
 // number. Every baseline below exists to isolate exactly one claim the README
 // makes.
 
-import { SUITE } from './suite.ts';
+import { SUITE, type Expect, type Task } from './suite.ts';
 
 export type ProviderName = 'mock' | 'openrouter';
 export type VerifierMode = 'full' | 'structural' | 'off';
@@ -34,11 +34,38 @@ export interface Variant {
   concurrency: number;
   verifySteps: boolean;
   verifierMode: VerifierMode;
-  /** Empty string means "use the built-in planner prompt". */
+  /**
+   * Empty string means "use the stage's built-in prompt".
+   *
+   * These three are where a wrapper's own behaviour actually lives. Swapping
+   * them and rerunning the suite is the cheapest experiment the harness offers:
+   * change the instructions, read the delta, keep or discard.
+   */
   plannerSystemPrompt: string;
+  verifierSystemPrompt: string;
+  replannerSystemPrompt: string;
 
-  /** Task ids from the suite. */
+  /** Task ids from the shipped suite. */
   tasks: string[];
+
+  /**
+   * Tasks written by whoever is using the harness.
+   *
+   * Without these the harness only answers "how does your configuration do on
+   * MY five tasks", which is the less interesting question. These let someone
+   * bring the workflow they actually care about.
+   */
+  customTasks: CustomTask[];
+
+  /** Extra files seeded into the workspace, so custom tasks have something to read. */
+  fixtures: { path: string; content: string }[];
+}
+
+export interface CustomTask {
+  id: string;
+  goal: string;
+  expect: Expect;
+  sideEffect?: { file: string; matches: string };
 }
 
 export const ALL_TOOLS = [
@@ -70,7 +97,11 @@ export const DEFAULT_VARIANT: Variant = {
   verifySteps: true,
   verifierMode: 'full',
   plannerSystemPrompt: '',
+  verifierSystemPrompt: '',
+  replannerSystemPrompt: '',
   tasks: [...ALL_TASK_IDS],
+  customTasks: [],
+  fixtures: [],
 };
 
 const from = (over: Partial<Variant> & Pick<Variant, 'id' | 'name' | 'tagline' | 'claim'>): Variant =>
@@ -156,6 +187,9 @@ export function normalizeVariant(raw: unknown): Variant {
     ? ALL_TASK_IDS.filter((t) => (o.tasks as unknown[]).includes(t))
     : [...ALL_TASK_IDS];
 
+  const customTasks = normalizeCustomTasks(o.customTasks);
+  const fixtures = normalizeFixtures(o.fixtures);
+
   const mode = o.verifierMode;
   const verifierMode: VerifierMode =
     mode === 'off' || mode === 'structural' || mode === 'full' ? mode : 'full';
@@ -179,6 +213,114 @@ export function normalizeVariant(raw: unknown): Variant {
     verifySteps: o.verifySteps !== false,
     verifierMode,
     plannerSystemPrompt: str(o.plannerSystemPrompt, 8000, ''),
-    tasks: tasks.length ? tasks : [...ALL_TASK_IDS],
+    verifierSystemPrompt: str(o.verifierSystemPrompt, 8000, ''),
+    replannerSystemPrompt: str(o.replannerSystemPrompt, 8000, ''),
+    // A configuration with no shipped tasks is fine as long as it brought its
+    // own, so the fallback only applies when there is nothing to run at all.
+    tasks: tasks.length || customTasks.length ? tasks : [...ALL_TASK_IDS],
+    customTasks,
+    fixtures,
   };
+}
+
+const MAX_CUSTOM_TASKS = 12;
+const MAX_FIXTURES = 12;
+const MAX_FIXTURE_BYTES = 20_000;
+
+function normalizeCustomTasks(raw: unknown): CustomTask[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: CustomTask[] = [];
+
+  for (const item of raw.slice(0, MAX_CUSTOM_TASKS)) {
+    const o = (item ?? {}) as Record<string, unknown>;
+    const goal = typeof o.goal === 'string' ? o.goal.trim().slice(0, 400) : '';
+    if (!goal) continue;
+
+    let id = (typeof o.id === 'string' && o.id.trim() ? o.id : goal)
+      .toLowerCase().slice(0, 48)
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    if (!id) id = `custom-${out.length + 1}`;
+    // Colliding with a shipped id would make the suite ambiguous about which
+    // task a result belongs to.
+    while (seen.has(id) || ALL_TASK_IDS.includes(id)) id = `${id}-2`;
+    seen.add(id);
+
+    out.push({ id, goal, expect: normalizeExpect(o.expect), sideEffect: normalizeSideEffect(o.sideEffect) });
+  }
+  return out;
+}
+
+function normalizeExpect(raw: unknown): Expect {
+  const o = (raw ?? {}) as Record<string, unknown>;
+  const kind = o.kind;
+  if (kind === 'number') {
+    const value = Number(o.value);
+    return {
+      kind: 'number',
+      value: Number.isFinite(value) ? value : 0,
+      tolerance: Number.isFinite(Number(o.tolerance)) ? Math.abs(Number(o.tolerance)) : 0.001,
+    };
+  }
+  if (kind === 'equals') return { kind: 'equals', value: String(o.value ?? '').slice(0, 400) };
+  if (kind === 'matches') return { kind: 'matches', value: safePattern(o.value) };
+  // Anything unrecognised becomes the weakest useful check rather than an error.
+  return { kind: 'nonEmpty' };
+}
+
+function normalizeSideEffect(raw: unknown): { file: string; matches: string } | undefined {
+  const o = (raw ?? {}) as Record<string, unknown>;
+  const file = typeof o.file === 'string' ? o.file.trim().slice(0, 120) : '';
+  if (!file) return undefined;
+  return { file, matches: safePattern(o.matches) };
+}
+
+// The pattern is compiled against output the run produced, so a broken one must
+// degrade to "matches nothing" rather than throwing mid-grade. Length is capped
+// because a pathological pattern is the one way a task can hang the tab.
+function safePattern(raw: unknown): string {
+  const src = typeof raw === 'string' ? raw.slice(0, 200) : '';
+  if (!src) return '(?!)';
+  try {
+    new RegExp(src);
+    return src;
+  } catch {
+    return '(?!)';
+  }
+}
+
+function normalizeFixtures(raw: unknown): { path: string; content: string }[] {
+  if (!Array.isArray(raw)) return [];
+  const out: { path: string; content: string }[] = [];
+  for (const item of raw.slice(0, MAX_FIXTURES)) {
+    const o = (item ?? {}) as Record<string, unknown>;
+    const path = typeof o.path === 'string' ? o.path.trim().slice(0, 120) : '';
+    if (!path) continue;
+    // The Workspace rejects anything that escapes, but catching it here means a
+    // bad fixture is dropped rather than failing every task that seeds it.
+    if (path.startsWith('/') || path.includes('..') || /^[a-zA-Z]:/.test(path)) continue;
+    out.push({ path, content: typeof o.content === 'string' ? o.content.slice(0, MAX_FIXTURE_BYTES) : '' });
+  }
+  return out;
+}
+
+/** Every task a variant will run: the shipped ones it selected, plus its own. */
+export function tasksFor(variant: Variant): Task[] {
+  const shipped = SUITE.tasks.filter((t) => variant.tasks.includes(t.id));
+  const custom: Task[] = (variant.customTasks ?? []).map((c) => ({
+    id: c.id,
+    goal: c.goal,
+    expect: c.expect,
+    sideEffect: c.sideEffect,
+    probes: ['custom task'],
+  }));
+  return [...shipped, ...custom];
+}
+
+/** The files a run starts from: the suite fixtures, plus anything the variant added. */
+export function fixturesFor(variant: Variant): Record<string, string> {
+  const files: Record<string, string> = { ...SUITE.fixtures.files };
+  for (const f of variant.fixtures ?? []) files[f.path] = f.content;
+  return files;
 }

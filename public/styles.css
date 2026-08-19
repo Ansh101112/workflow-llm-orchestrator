@@ -461,3 +461,174 @@ pre.wrapbox { background: var(--bg); border: 1px solid var(--line-soft); border-
   * { animation-duration: .001ms !important; transition-duration: .001ms !important; }
   html { scroll-behavior: auto; }
 }
+
+/* ------------------------------------------- bring-your-own tasks & files */
+
+.prompt-tabs { border-bottom: 0; padding: .2rem 0 .5rem; }
+.prompt-pane[hidden] { display: none; }
+
+.grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .6rem .9rem; }
+.grid-3 .field[hidden] { display: none; }
+
+.row-task, .row-fixture {
+  border: 1px solid var(--line); border-radius: 8px;
+  padding: .7rem .8rem; margin-bottom: .6rem; background: var(--bg-sunken);
+}
+.row-task-head {
+  display: flex; align-items: center; gap: .6rem;
+  margin-bottom: .35rem;
+}
+.row-task-head .task-id { color: var(--ink-faint); text-transform: uppercase; letter-spacing: .06em; font-size: .7rem; }
+.row-task-head .btn { margin-left: auto; }
+.path-input { font-family: var(--mono); font-size: .8rem; max-width: 280px; }
+.row-fixture textarea { margin-top: .3rem; }
+
+/* --------------------------------------------------- animated plan graph */
+
+.dag-wrap { position: relative; }
+
+/* Entrance: the graph assembles in dependency order. Columns arrive left to
+   right and each edge draws itself into the node it feeds, so the animation
+   carries the same information the layout does. */
+.dag-node {
+  animation: node-in .42s cubic-bezier(.2, .9, .3, 1.2) both;
+  animation-delay: var(--delay, 0s);
+  transform-box: fill-box;
+}
+@keyframes node-in {
+  from { opacity: 0; transform: translateY(7px) scale(.96); }
+  to   { opacity: 1; transform: none; }
+}
+
+.dag-edge {
+  stroke-dasharray: 1;
+  animation: edge-draw .5s ease-out both;
+  animation-delay: var(--delay, 0s);
+}
+@keyframes edge-draw {
+  from { stroke-dashoffset: 1; opacity: 0; }
+  to   { stroke-dashoffset: 0; opacity: 1; }
+}
+.dag-arrow { fill: var(--line); stroke: none; }
+
+/* The glow layer sits on top of the node and is invisible until the replay
+   lights it. Kept as a second rect so the base border colour (which encodes the
+   final status) is never overwritten by the animation. */
+.dag-glow { fill: none; stroke: none; stroke-width: 2; }
+
+/* ---- replay ---- */
+
+.is-replaying .dag-node { opacity: .34; transition: opacity .25s; }
+.is-replaying .dag-node.is-running,
+.is-replaying .dag-node.is-done,
+.is-replaying .dag-node.is-bad { opacity: 1; }
+
+.dag-node.is-running .dag-glow {
+  stroke: var(--accent);
+  animation: node-pulse 1s ease-in-out infinite;
+}
+@keyframes node-pulse {
+  0%, 100% { stroke-opacity: .35; }
+  50%      { stroke-opacity: 1; }
+}
+.dag-node.is-done .dag-glow { stroke: var(--pass); stroke-opacity: .85; }
+.dag-node.is-bad  .dag-glow { stroke: var(--fail); stroke-opacity: 1; animation: node-shake .4s; }
+@keyframes node-shake {
+  0%, 100% { transform: none; }
+  25%      { transform: translateX(-2.5px); }
+  75%      { transform: translateX(2.5px); }
+}
+
+/* A dash travelling along the edge in the direction data actually flows. */
+.is-replaying .dag-edge { opacity: .3; }
+.is-replaying .dag-edge.is-live {
+  opacity: 1;
+  stroke: var(--accent);
+  stroke-dasharray: .12 .1;
+  animation: edge-flow 1.1s linear infinite;
+}
+@keyframes edge-flow {
+  from { stroke-dashoffset: .44; }
+  to   { stroke-dashoffset: 0; }
+}
+
+.dag-controls { display: flex; align-items: center; gap: .7rem; margin-top: .6rem; flex-wrap: wrap; }
+.dag-play { font-variant-numeric: tabular-nums; }
+.dag-status { font-family: var(--mono); font-size: .76rem; color: var(--ink-dim); }
+.dag-status.lvl-warn  { color: var(--warn); }
+.dag-status.lvl-error { color: var(--fail); }
+.dag-status.lvl-ok    { color: var(--pass); }
+
+/* ---- hero: the pipeline pills cycle so the loop reads as a loop ---- */
+
+.hero-flow .stage { animation: stage-glow 6s ease-in-out infinite; }
+.hero-flow .stage-plan     { animation-delay: 0s; }
+.hero-flow .stage-validate { animation-delay: .5s; }
+.hero-flow .stage-execute  { animation-delay: 1s; }
+.hero-flow .stage-verify   { animation-delay: 1.5s; }
+.hero-flow .stage-finish   { animation-delay: 2s; }
+@keyframes stage-glow {
+  0%, 42%, 100% { box-shadow: none; }
+  8%            { box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 18%, transparent); }
+}
+.hero-flow .loopback { animation: loop-fade 6s ease-in-out infinite; animation-delay: 2.5s; }
+@keyframes loop-fade {
+  0%, 30%, 100% { opacity: .55; }
+  10%           { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dag-node, .dag-edge, .hero-flow .stage, .hero-flow .loopback { animation: none !important; }
+  .dag-node.is-running .dag-glow { stroke-opacity: 1; }
+  .is-replaying .dag-edge.is-live { stroke-dasharray: none; }
+}
+
+/* ------------------------------------------------------- live run theatre */
+
+.live-head {
+  display: flex; justify-content: space-between; align-items: center;
+  gap: 1rem; flex-wrap: wrap; padding-bottom: .6rem;
+  border-bottom: 1px solid var(--line);
+}
+.live-count { font-family: var(--mono); font-size: 1.15rem; }
+.live-sub { color: var(--ink-faint); font-size: .8rem; margin-left: .35rem; }
+.live-controls { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
+.live-speed { display: flex; align-items: center; gap: .4rem; font-size: .78rem; color: var(--ink-faint); }
+.live-speed select { width: auto; padding: .22rem .4rem; font-size: .78rem; }
+.live-note { margin: .5rem 0 .9rem; }
+
+.live-tasks { list-style: none; margin: 0 0 1rem; padding: 0; display: grid; gap: .25rem; }
+.live-task {
+  display: flex; align-items: center; gap: .6rem;
+  padding: .4rem .6rem; border-radius: 7px;
+  border: 1px solid transparent; font-size: .85rem;
+}
+.live-task.is-running {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.live-dot {
+  width: 8px; height: 8px; border-radius: 50%; flex: none;
+  background: var(--line); border: 1px solid var(--ink-faint);
+}
+.live-task.is-running .live-dot { background: var(--accent); border-color: var(--accent); animation: node-pulse .9s ease-in-out infinite; }
+.live-task.is-pass .live-dot { background: var(--pass); border-color: var(--pass); }
+.live-task.is-fail .live-dot { background: var(--fail); border-color: var(--fail); }
+.live-name { font-family: var(--mono); font-size: .8rem; font-weight: 600; }
+.live-goal { color: var(--ink-faint); font-size: .8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live-result { margin-left: auto; flex: none; }
+
+.live-stage {
+  border: 1px solid var(--line); border-radius: var(--r);
+  background: var(--bg-raised); padding: .9rem; min-height: 190px;
+}
+.live-stage-head { display: flex; align-items: baseline; gap: .6rem; margin-bottom: .7rem; flex-wrap: wrap; }
+.live-attempt-label {
+  font-size: .74rem; color: var(--ink-faint); text-transform: uppercase;
+  letter-spacing: .06em; margin-bottom: .45rem;
+}
+
+/* A step that never got to run, because something it depends on failed. */
+.dag-node.is-blocked { opacity: .3 !important; }
+.dag-node.is-blocked rect:first-of-type { stroke-dasharray: 4 3; stroke: var(--ink-faint); }
+.dag-node.is-blocked .dag-glow { stroke: var(--ink-faint); stroke-opacity: .5; }

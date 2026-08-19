@@ -10,7 +10,7 @@
  * down again here, so there is no second copy of the truth to drift.
  * ------------------------------------------------------------------ */
 
-import { meta, runHarnessTask, runGoal } from './engine.js';
+import { meta, runHarnessTask, runGoal, tasksOf } from './engine.js';
 
 const $  = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -33,6 +33,9 @@ const state = {
   /** variantId -> { outcomes: [], running: bool, error: string } */
   results: new Map(),
   apiKey: '',
+  /** Rows in the "your own tasks" and "your own files" editors. */
+  customTasks: [],
+  fixtures: [],
 };
 
 /* ------------------------------------------------------------------ *
@@ -115,6 +118,9 @@ function summarize(outcomes) {
 
 const NODE_W = 168, NODE_H = 54, GAP_X = 58, GAP_Y = 16, PAD = 8;
 
+/** graph uid -> the trace slice that graph can replay. */
+const REPLAYS = new Map();
+
 function layoutPlan(steps) {
   const byId = new Map(steps.map((s) => [s.id, s]));
   const depth = new Map();
@@ -159,6 +165,8 @@ function renderDag(plan, statusById, opts = {}) {
   const { pos, width, height, parallel } = layoutPlan(steps);
   const byId = new Map(steps.map((s) => [s.id, s]));
 
+  const depthOf = (id) => Math.round((pos.get(id).x - PAD) / (NODE_W + GAP_X));
+
   const edges = steps.flatMap((s) => (s.dependsOn ?? [])
     .filter((d) => byId.has(d))
     .map((d) => {
@@ -166,7 +174,12 @@ function renderDag(plan, statusById, opts = {}) {
       const x1 = a.x + NODE_W, y1 = a.y + NODE_H / 2;
       const x2 = b.x,          y2 = b.y + NODE_H / 2;
       const mid = x1 + (x2 - x1) / 2;
-      return `<path class="dag-edge" d="M${x1} ${y1} C${mid} ${y1} ${mid} ${y2} ${x2} ${y2}" marker-end="url(#arw)"/>`;
+      // pathLength=1 normalises every edge, so one dash rule animates them all
+      // at the same visual speed regardless of how long the curve actually is.
+      return `<path class="dag-edge" pathLength="1"
+        data-from="${esc(d)}" data-to="${esc(s.id)}"
+        style="--delay:${depthOf(d) * 0.14 + 0.1}s"
+        d="M${x1} ${y1} C${mid} ${y1} ${mid} ${y2} ${x2} ${y2}" marker-end="url(#arw)"/>`;
     }));
 
   const nodes = steps.map((s) => {
@@ -178,9 +191,14 @@ function renderDag(plan, statusById, opts = {}) {
       s.rationale ? `why: ${s.rationale}` : '',
       s.expects ? `expects: ${s.expects}` : '',
     ].filter(Boolean).join('\n');
-    return `<g class="${esc(cls)}" transform="translate(${p.x},${p.y})">
+    // Staggered by column, so the graph assembles in dependency order rather
+    // than all at once -- the animation says the same thing the layout does.
+    return `<g class="${esc(cls)}" data-step="${esc(s.id)}"
+      style="--delay:${depthOf(s.id) * 0.14}s"
+      transform="translate(${p.x},${p.y})">
       <title>${esc(tip || s.tool)}</title>
       <rect width="${NODE_W}" height="${NODE_H}" rx="8"/>
+      <rect class="dag-glow" width="${NODE_W}" height="${NODE_H}" rx="8"/>
       <text class="dag-id" x="10" y="17">${esc(s.id)}${s.id === plan.finalStep ? ' &#9733; final' : ''}</text>
       <text class="dag-tool" x="10" y="34">${esc(s.tool)}</text>
       <text class="dag-ms" x="10" y="47">${esc(ms)}</text>
@@ -191,18 +209,32 @@ function renderDag(plan, statusById, opts = {}) {
     ? `${parallel} steps share a column, so they run at the same time`
     : 'every step depends on the one before it &mdash; nothing to overlap';
 
+  // Markers can't inherit the stroke colour of the path that uses them, so each
+  // graph gets its own with a unique id.
+  const uid = `d${(renderDag.n = (renderDag.n ?? 0) + 1)}`;
+  // The trace is handed over by reference rather than serialised into the
+  // markup -- a run's events are far larger than the graph that shows them.
+  if (opts.events) REPLAYS.set(uid, opts.events);
+
   return `
-    <div class="dag-scroll">
-      <svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img"
-           aria-label="Plan dependency graph">
-        <defs>
-          <marker id="arw" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
-            <path d="M0 0 L8 4 L0 8 z" fill="currentColor" class="dag-edge" style="stroke:none"/>
-          </marker>
-        </defs>
-        ${edges.join('')}
-        ${nodes.join('')}
-      </svg>
+    <div class="dag-wrap" data-replay-id="${uid}">
+      <div class="dag-scroll">
+        <svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img"
+             aria-label="Plan dependency graph">
+          <defs>
+            <marker id="arw-${uid}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+              <path d="M0 0 L8 4 L0 8 z" class="dag-arrow"/>
+            </marker>
+          </defs>
+          ${edges.join('').replaceAll('url(#arw)', `url(#arw-${uid})`)}
+          ${nodes.join('')}
+        </svg>
+      </div>
+      <div class="dag-controls">
+        ${opts.replay === false ? '' : `
+          <button type="button" class="btn btn-sm dag-play" data-replay>&#9654;&nbsp; Replay this run</button>`}
+        <span class="dag-status"></span>
+      </div>
     </div>
     <div class="dag-legend">
       <span>${steps.length} step${steps.length === 1 ? '' : 's'} &middot; ${note}</span>
@@ -212,6 +244,250 @@ function renderDag(plan, statusById, opts = {}) {
         <span><i style="border-color:var(--ink-faint);border-style:dashed"></i>skipped</span>`}
     </div>`;
 }
+
+/* ------------------------------------------------------------------ *
+ * replaying a run through the graph
+ *
+ * Every frame here is driven by a real trace event. The only thing invented is
+ * the pacing -- a mock run finishes in single-digit milliseconds, which is not
+ * a thing anybody can watch -- so events are spaced out evenly and the panel
+ * says so. Nothing is reordered and nothing is fabricated.
+ * ------------------------------------------------------------------ */
+
+const STEP_MS = 620;
+
+async function replayRun(wrap, events, opts = {}) {
+  const svg = $('svg', wrap);
+  const status = $('.dag-status', wrap);
+  const btn = $('[data-replay]', wrap);
+  if (!svg || wrap.dataset.playing === '1') return;
+
+  wrap.dataset.playing = '1';
+  if (btn) btn.disabled = true;
+
+  const nodes = new Map($$('[data-step]', svg).map((g) => [g.dataset.step, g]));
+  const edgesInto = (id) => $$(`[data-to="${CSS.escape(id)}"]`, svg);
+  const settled = new Set();
+
+  // Start from a blank slate: everything dim, nothing drawn yet.
+  svg.classList.add('is-replaying');
+  nodes.forEach((g) => g.classList.remove('is-running', 'is-done', 'is-bad', 'is-blocked'));
+  $$('.dag-edge', svg).forEach((e) => e.classList.remove('is-live'));
+
+  const say = (msg, level = 'info') => {
+    if (!status) return;
+    status.textContent = msg;
+    status.className = `dag-status lvl-${level}`;
+  };
+  const beat = (ms) => new Promise((r) => setTimeout(r, ms * (SPEEDS[live.speed] ?? 1)));
+
+  for (const e of events) {
+    if (live.skip) break;
+    let m;
+
+    if (e.phase === 'execute' && (m = e.msg.match(/^->\s+(\S+)\s+(\S+)/))) {
+      const g = nodes.get(m[1]);
+      if (!g) continue;
+      edgesInto(m[1]).forEach((edge) => edge.classList.add('is-live'));
+      g.classList.add('is-running');
+      say(`${m[1]} — running ${m[2]}`);
+      await beat(STEP_MS);
+      g.classList.remove('is-running');
+      g.classList.add('is-done');
+      settled.add(m[1]);
+
+    } else if (e.phase === 'execute' && e.level === 'warn' && (m = e.msg.match(/^\s*(\S+)\s+failed\s+\((transient|semantic)\)/))) {
+      // A step that threw. Distinct from a step that ran and was judged wrong.
+      const g = nodes.get(m[1]);
+      if (g) { g.classList.remove('is-running', 'is-done'); g.classList.add('is-bad'); }
+      say(e.msg.trim(), 'warn');
+      await beat(STEP_MS);
+
+    } else if (e.phase === 'execute' && e.msg.includes('unsatisfiable dependencies')) {
+      // Everything still un-run is stuck behind something that failed. Showing
+      // that is the whole point of watching a run rather than reading a score.
+      nodes.forEach((g, id) => {
+        if (!settled.has(id) && !g.classList.contains('is-bad')) g.classList.add('is-blocked');
+      });
+      say('stuck: steps below are waiting on something that failed', 'error');
+      await beat(STEP_MS * 1.4);
+
+    } else if (e.phase === 'verify' && e.level === 'warn' && (m = e.msg.match(/^step\s+(\S+)\s/))) {
+      const g = nodes.get(m[1]);
+      if (g) { g.classList.remove('is-done'); g.classList.add('is-bad'); }
+      say(e.msg, 'warn');
+      await beat(STEP_MS);
+
+    } else if (e.phase === 'verify' && e.msg.startsWith('goal verdict')) {
+      say(e.msg, e.level === 'warn' ? 'warn' : 'ok');
+      await beat(STEP_MS);
+
+    } else if (e.phase === 'replan') {
+      say(e.msg, 'warn');
+      await beat(STEP_MS);
+
+    } else if (e.phase === 'validate') {
+      say(e.msg, 'warn');
+      await beat(STEP_MS * 0.7);
+
+    } else if (e.phase === 'plan' && e.level === 'error') {
+      say(e.msg, 'error');
+      await beat(STEP_MS);
+
+    } else if (e.phase === 'finish') {
+      say(e.msg, e.level === 'error' ? 'error' : 'ok');
+      await beat(STEP_MS * 0.5);
+    }
+  }
+
+  // On skip, jump straight to the end state rather than freezing mid-run.
+  if (live.skip) {
+    svg.classList.remove('is-replaying');
+  } else if (!opts.auto) {
+    svg.classList.remove('is-replaying');
+  }
+  if (btn) btn.disabled = false;
+  wrap.dataset.playing = '0';
+}
+/* ------------------------------------------------------------------ *
+ * live run theatre
+ *
+ * Watching a configuration run, one task at a time, with the plan graph
+ * lighting up as each step executes and stopping visibly wherever it gets
+ * stuck.
+ *
+ * The engine finishes a mock task in single-digit milliseconds, so this is a
+ * paced playback rather than a literal frame-by-frame feed -- the run really
+ * has already happened by the time you see the first node light up. Nothing is
+ * reordered or invented: every frame comes from a trace event the run emitted,
+ * and the header says as much. The alternative was a progress bar that fills
+ * instantly and tells you nothing.
+ * ------------------------------------------------------------------ */
+
+const SPEEDS = { slow: 1.8, normal: 1, fast: 0.45 };
+
+const live = {
+  speed: 'normal',
+  skip: false,
+};
+
+function taskRow(t, i) {
+  return `<li class="live-task" data-task="${esc(t.id)}">
+    <span class="live-dot"></span>
+    <span class="live-name">${esc(t.id)}</span>
+    <span class="live-goal">${esc(t.goal)}</span>
+    <span class="live-result"></span>
+  </li>`;
+}
+
+function theatreShell(variant, tasks) {
+  return `
+    <div class="live" id="live">
+      <div class="live-head">
+        <div>
+          <b class="live-count">0 / ${tasks.length}</b>
+          <span class="live-sub">tasks complete</span>
+        </div>
+        <div class="live-controls">
+          <label class="live-speed">
+            <span>Speed</span>
+            <select data-speed>
+              <option value="slow">Slow</option>
+              <option value="normal" selected>Normal</option>
+              <option value="fast">Fast</option>
+            </select>
+          </label>
+          <button type="button" class="btn btn-sm btn-ghost" data-skip>Skip to results</button>
+        </div>
+      </div>
+      <p class="note live-note">
+        Each frame below is a trace event the run actually emitted. The run itself
+        finished in milliseconds &mdash; the pacing is so you can watch it.
+      </p>
+      <ol class="live-tasks">${tasks.map(taskRow).join('')}</ol>
+      <div class="live-stage" id="live-stage">
+        <p class="empty">Starting&hellip;</p>
+      </div>
+    </div>`;
+}
+
+/**
+ * Run every task in a configuration, animating each one as it lands.
+ *
+ * Returns the same shape runVariant does, so the leaderboard and the detail
+ * drawer do not need to know which path produced the results.
+ */
+async function runVariantLive(variant, body) {
+  const tasks = tasksOf(variant);
+  const entry = { outcomes: [], running: true, error: '' };
+  state.results.set(variant.id, entry);
+
+  live.skip = false;
+  body.innerHTML = theatreShell(variant, tasks);
+
+  const stage = $('#live-stage', body);
+  const count = $('.live-count', body);
+
+  for (const task of tasks) {
+    const row = $(`.live-task[data-task="${CSS.escape(task.id)}"]`, body);
+    row?.classList.add('is-running');
+    row?.scrollIntoView({ block: 'nearest' });
+
+    let outcome;
+    try {
+      outcome = await runHarnessTask(
+        variant,
+        task.id,
+        variant.provider === 'openrouter' ? state.apiKey : undefined,
+      );
+    } catch (err) {
+      entry.error = err.message;
+      row?.classList.remove('is-running');
+      stage.innerHTML = `<p class="err">${esc(err.message)}</p>`;
+      break;
+    }
+
+    entry.outcomes.push(outcome);
+    count.textContent = `${entry.outcomes.length} / ${tasks.length}`;
+
+    // Show the plan this task actually ran, then walk its trace through it.
+    const attempts = outcome.run ? splitAttempts(outcome.run) : [];
+    stage.innerHTML = `
+      <div class="live-stage-head">
+        <span class="task-id">${esc(task.id)}</span>
+        <span class="live-goal">${esc(task.goal)}</span>
+      </div>
+      <div class="live-attempts"></div>`;
+
+    const holder = $('.live-attempts', stage);
+    for (const [i, attempt] of attempts.entries()) {
+      if (live.skip) break;
+      const statuses = attempt.final
+        ? new Map((outcome.run.steps ?? []).map((s) => [s.stepId, s]))
+        : statusFromTrace(attempt.events);
+
+      holder.innerHTML = `
+        ${attempts.length > 1
+          ? `<div class="live-attempt-label">attempt ${i + 1} of ${attempts.length}${attempt.final ? ' — the one that stuck' : ' — discarded'}</div>`
+          : ''}
+        ${renderDag(attempt.plan, statuses, { events: attempt.events, replay: false, legend: false })}`;
+
+      const wrap = $('.dag-wrap', holder);
+      if (wrap) await replayRun(wrap, attempt.events, { auto: true });
+    }
+
+    row?.classList.remove('is-running');
+    row?.classList.add(outcome.passed ? 'is-pass' : 'is-fail');
+    const result = $('.live-result', row);
+    if (result) {
+      result.innerHTML = `<span class="verdict-pill ${outcome.passed ? 'pass' : 'fail'}">${outcome.passed ? 'PASS' : 'FAIL'}</span>`;
+    }
+  }
+
+  entry.running = false;
+  return entry;
+}
+
 
 /* ------------------------------------------------------------------ *
  * run detail: attempts, steps, trace, files
@@ -361,7 +637,7 @@ function renderTaskResult(o, idx) {
          ${i === attempts.length - 1 ? '' : 'hidden'}>
       ${a.diagnosis ? `<div class="diag"><b>Why this replan happened:</b> ${esc(a.diagnosis)}</div>` : ''}
       ${a.carried?.length ? `<div class="diag"><b>Reused without re-running:</b> ${esc(a.carried.join(', '))}</div>` : ''}
-      ${renderDag(a.plan, derived)}
+      ${renderDag(a.plan, derived, { events: a.events })}
       ${rejected.length ? rejected.map(([id, s]) =>
         `<div class="diag"><b>${esc(id)} was rejected:</b> ${esc(s.why || 'see the trace')}</div>`).join('') : ''}
       ${a.final ? '' : '<p class="note">This attempt was discarded, so it has no stored step results &mdash; the statuses above are read back off the trace. The raw events are in the Trace tab.</p>'}
@@ -440,7 +716,10 @@ async function runVariant(variant, onProgress) {
   state.results.set(variant.id, entry);
   onProgress?.();
 
-  const taskIds = variant.tasks?.length ? variant.tasks : state.meta.tasks.map((t) => t.id);
+  // Asked of the engine rather than assembled here: it normalises and
+  // de-duplicates ids, so a list computed in the page could name a task the
+  // engine would not recognise.
+  const taskIds = tasksOf(variant).map((t) => t.id);
 
   try {
     await pool(taskIds, 1, async (taskId) => {
@@ -565,14 +844,141 @@ function currentVariant() {
     concurrency: int('concurrency'),
     verifySteps: get('verifySteps').checked,
     verifierMode: get('verifierMode').value,
-    plannerSystemPrompt:
-      get('plannerSystemPrompt').value.trim() === state.meta.plannerPrompt.trim()
-        ? ''
-        : get('plannerSystemPrompt').value,
+    plannerSystemPrompt: promptOverride('planner'),
+    verifierSystemPrompt: promptOverride('verifier'),
+    replannerSystemPrompt: promptOverride('replanner'),
     tasks: $$('#task-list input:checked').map((i) => i.value),
+    customTasks: readCustomTasks(),
+    fixtures: readFixtures(),
     _d: d,
   };
 }
+
+const PROMPT_FIELD = {
+  planner: 'plannerSystemPrompt',
+  verifier: 'verifierSystemPrompt',
+  replanner: 'replannerSystemPrompt',
+};
+
+// A prompt identical to the built-in one is not an override. Recording it as
+// one would make every share link carry a kilobyte of unchanged text and report
+// "custom" in the summary when nothing was customised.
+function promptOverride(stage) {
+  const el = $('#builder-form').elements[PROMPT_FIELD[stage]];
+  const value = el?.value ?? '';
+  return value.trim() === (state.meta.prompts[stage] ?? '').trim() ? '' : value;
+}
+
+/* ---------------------------- your own tasks ---------------------------- */
+
+function readCustomTasks() {
+  return $$('#custom-tasks .row-task').map((row) => {
+    const val = (n) => $('[data-f="' + n + '"]', row)?.value.trim() ?? '';
+    const kind = val('kind') || 'nonEmpty';
+    const expect = { kind };
+    if (kind === 'number') {
+      expect.value = Number(val('value'));
+      expect.tolerance = Number(val('tolerance')) || 0.001;
+    } else if (kind !== 'nonEmpty') {
+      expect.value = val('value');
+    }
+    const file = val('file');
+    return {
+      id: val('id') || val('goal'),
+      goal: val('goal'),
+      expect,
+      ...(file ? { sideEffect: { file, matches: val('matches') || '.' } } : {}),
+    };
+  }).filter((t) => t.goal);
+}
+
+function readFixtures() {
+  return $$('#custom-fixtures .row-fixture').map((row) => ({
+    path: $('[data-f="path"]', row).value.trim(),
+    content: $('[data-f="content"]', row).value,
+  })).filter((f) => f.path);
+}
+
+const KINDS = [
+  ['nonEmpty', 'is not empty'],
+  ['number', 'is this number'],
+  ['equals', 'exactly equals'],
+  ['matches', 'matches this regex'],
+];
+
+function renderCustomTasks() {
+  const box = $('#custom-tasks');
+  if (!state.customTasks.length) {
+    box.innerHTML = '<p class="empty">No tasks of your own yet. The suite above still runs.</p>';
+    return;
+  }
+  box.innerHTML = state.customTasks.map((t, i) => `
+    <div class="row-task" data-i="${i}">
+      <div class="row-task-head">
+        <span class="task-id">task ${i + 1}</span>
+        <button type="button" class="btn btn-ghost btn-sm" data-remove-task="${i}">Remove</button>
+      </div>
+      <label class="field">
+        <span>Goal, in plain English</span>
+        <input type="text" data-f="goal" maxlength="400" value="${esc(t.goal ?? '')}"
+               placeholder="Read prices.csv and report the highest price">
+      </label>
+      <div class="grid-3">
+        <label class="field">
+          <span>A correct answer&hellip;</span>
+          <select data-f="kind">
+            ${KINDS.map(([k, label]) =>
+              `<option value="${k}" ${t.expect?.kind === k ? 'selected' : ''}>${label}</option>`).join('')}
+          </select>
+        </label>
+        <label class="field" data-when="value">
+          <span>Value</span>
+          <input type="text" data-f="value" value="${esc(t.expect?.value ?? '')}">
+        </label>
+        <label class="field" data-when="tolerance">
+          <span>Tolerance</span>
+          <input type="text" data-f="tolerance" value="${esc(t.expect?.tolerance ?? '0.001')}">
+        </label>
+      </div>
+      <div class="grid-2">
+        <label class="field">
+          <span>Must also write this file <em>optional</em></span>
+          <input type="text" data-f="file" value="${esc(t.sideEffect?.file ?? '')}" placeholder="out.txt">
+        </label>
+        <label class="field">
+          <span>&hellip;whose contents must match</span>
+          <input type="text" data-f="matches" value="${esc(t.sideEffect?.matches ?? '')}" placeholder="^\\d+$">
+        </label>
+      </div>
+    </div>`).join('');
+  syncKindFields();
+}
+
+/** Only show the fields the chosen check actually uses. */
+function syncKindFields() {
+  for (const row of $('#custom-tasks .row-task')) {
+    const kind = $('[data-f="kind"]', row).value;
+    $('[data-when="value"]', row).hidden = kind === 'nonEmpty';
+    $('[data-when="tolerance"]', row).hidden = kind !== 'number';
+  }
+}
+
+function renderFixtures() {
+  const box = $('#custom-fixtures');
+  if (!state.fixtures.length) {
+    box.innerHTML = '<p class="empty">No files of your own. The suite fixtures are still seeded.</p>';
+    return;
+  }
+  box.innerHTML = state.fixtures.map((f, i) => `
+    <div class="row-fixture" data-i="${i}">
+      <div class="row-task-head">
+        <input type="text" data-f="path" class="path-input" value="${esc(f.path ?? '')}" placeholder="prices.csv">
+        <button type="button" class="btn btn-ghost btn-sm" data-remove-fixture="${i}">Remove</button>
+      </div>
+      <textarea data-f="content" rows="5" spellcheck="false" placeholder="file contents">${esc(f.content ?? '')}</textarea>
+    </div>`).join('');
+}
+
 
 function configSummaryRows(v) {
   const rows = [
@@ -587,7 +993,11 @@ function configSummaryRows(v) {
     ['concurrency', v.concurrency],
     ['step timeout', `${v.stepTimeoutMs}ms`],
     ['planner prompt', v.plannerSystemPrompt ? 'custom' : 'default'],
-    ['tasks', `${v.tasks.length}/${state.meta.tasks.length}`],
+    ['verifier prompt', v.verifierSystemPrompt ? 'custom' : 'default'],
+    ['replanner prompt', v.replannerSystemPrompt ? 'custom' : 'default'],
+    ['suite tasks', `${v.tasks.length}/${state.meta.tasks.length}`],
+    ['your tasks', (v.customTasks ?? []).length],
+    ['your files', (v.fixtures ?? []).length],
   ];
   return rows.map(([k, val]) => `<div><span>${esc(k)}</span><b>${esc(val)}</b></div>`).join('');
 }
@@ -623,9 +1033,15 @@ function applyVariant(v) {
   set('verifierMode', v.verifierMode);
   f.elements.verifySteps.checked = v.verifySteps !== false;
   f.querySelector(`input[name=provider][value="${v.provider === 'openrouter' ? 'openrouter' : 'mock'}"]`).checked = true;
-  f.elements.plannerSystemPrompt.value = v.plannerSystemPrompt || state.meta.plannerPrompt;
+  for (const [stage, field] of Object.entries(PROMPT_FIELD)) {
+    f.elements[field].value = v[field] || state.meta.prompts[stage];
+  }
   $$('#tool-list input').forEach((i) => { i.checked = v.tools.includes(i.value); });
   $$('#task-list input').forEach((i) => { i.checked = v.tasks.includes(i.value); });
+  state.customTasks = structuredClone(v.customTasks ?? []);
+  state.fixtures = structuredClone(v.fixtures ?? []);
+  renderCustomTasks();
+  renderFixtures();
   $('#openrouter-fields').hidden = v.provider !== 'openrouter';
   refreshSummary();
 }
@@ -659,7 +1075,9 @@ function buildForm() {
   $('#based-on').innerHTML = m.baselines
     .map((b) => `<option value="${esc(b.id)}">${esc(b.name)}</option>`).join('');
 
-  $('#builder-form').elements.plannerSystemPrompt.value = m.plannerPrompt;
+  for (const [stage, field] of Object.entries(PROMPT_FIELD)) {
+    $('#builder-form').elements[field].value = m.prompts[stage];
+  }
   applyVariant({ ...m.defaults, name: '', tagline: '' });
 }
 
@@ -854,7 +1272,52 @@ function wire() {
   });
 
   $('#reset-prompt').addEventListener('click', () => {
-    form.elements.plannerSystemPrompt.value = state.meta.plannerPrompt;
+    const stage = $('.prompt-tabs .subtab.is-active').dataset.prompt;
+    form.elements[PROMPT_FIELD[stage]].value = state.meta.prompts[stage];
+    refreshSummary();
+  });
+
+  $('.prompt-tabs').addEventListener('click', (e) => {
+    const tab = e.target.closest('.subtab');
+    if (!tab) return;
+    $$('.prompt-tabs .subtab').forEach((b) => b.classList.toggle('is-active', b === tab));
+    $$('.prompt-pane').forEach((pane) => { pane.hidden = pane.dataset.prompt !== tab.dataset.prompt; });
+  });
+
+  $('#add-task').addEventListener('click', () => {
+    state.customTasks = [...readCustomTasks(), { goal: '', expect: { kind: 'nonEmpty' } }];
+    renderCustomTasks();
+    refreshSummary();
+  });
+
+  $('#add-fixture').addEventListener('click', () => {
+    state.fixtures = [...readFixtures(), { path: '', content: '' }];
+    renderFixtures();
+    refreshSummary();
+  });
+
+  $('#custom-tasks').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-remove-task]');
+    if (!btn) return;
+    const keep = readCustomTasks();
+    keep.splice(Number(btn.dataset.removeTask), 1);
+    state.customTasks = keep;
+    renderCustomTasks();
+    refreshSummary();
+  });
+
+  $('#custom-tasks').addEventListener('change', (e) => {
+    if (e.target.dataset.f === 'kind') syncKindFields();
+    refreshSummary();
+  });
+
+  $('#custom-fixtures').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-remove-fixture]');
+    if (!btn) return;
+    const keep = readFixtures();
+    keep.splice(Number(btn.dataset.removeFixture), 1);
+    state.fixtures = keep;
+    renderFixtures();
     refreshSummary();
   });
 
@@ -869,15 +1332,24 @@ function wire() {
     // ends, and everything below here happens after an await.
     const btn = e.currentTarget;
     btn.disabled = true;
-    status.innerHTML = '<span class="spinner"></span> running the suite…';
-    const entry = await runVariant(v, null);
+    status.innerHTML = '<span class="spinner"></span> running…';
+
+    // Open the drawer first and run inside it, so the graph is on screen while
+    // it happens rather than after.
+    $('#drawer-title').textContent = v.name;
+    $('#drawer-sub').textContent = v.tagline || '';
+    $('#drawer').hidden = false;
+    document.body.style.overflow = 'hidden';
+
+    const entry = await runVariantLive(v, $('#drawer-body'));
+
     btn.disabled = false;
     if (entry.error) {
       status.innerHTML = `<span class="err">${esc(entry.error)}</span>`;
       return;
     }
     const s = summarize(entry.outcomes);
-    status.textContent = `${s.passed}/${s.tasks} tasks passed. Full detail is open.`;
+    status.textContent = `${s.passed}/${s.tasks} tasks passed.`;
     openDrawer(v, entry);
     renderBoard();
   });
@@ -908,6 +1380,10 @@ function wire() {
     if (chip) { $('#play-goal').value = chip.dataset.goal; runPlayground(); }
   });
 
+  document.addEventListener('change', (e) => {
+    if (e.target.matches('[data-speed]')) live.speed = e.target.value;
+  });
+
   /* drawer ----------------------------------------------------------- */
   $('#drawer').addEventListener('click', (e) => { if (e.target.closest('[data-close]')) closeDrawer(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#drawer').hidden) closeDrawer(); });
@@ -919,6 +1395,17 @@ function wire() {
       const box = sub.closest('.task-result');
       $$('.subtab', box).forEach((b) => b.classList.toggle('is-active', b === sub));
       $$('.subpanel', box).forEach((p) => p.classList.toggle('is-active', p.dataset.sub === sub.dataset.sub));
+      return;
+    }
+    if (e.target.closest('[data-skip]')) {
+      live.skip = true;
+      e.target.closest('[data-skip]').textContent = 'Skipping…';
+      return;
+    }
+    const play = e.target.closest('[data-replay]');
+    if (play) {
+      const wrap = play.closest('.dag-wrap');
+      replayRun(wrap, REPLAYS.get(wrap.dataset.replayId) ?? []);
       return;
     }
     const ver = e.target.closest('.vbtn');

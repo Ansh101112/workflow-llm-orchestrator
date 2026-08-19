@@ -17,7 +17,7 @@ import { OpenRouterProvider } from '../src/llm/openrouter.ts';
 import type { Workspace, WorkspaceFile } from '../src/tools/workspace.ts';
 import type { LLMProvider, RunResult } from '../src/types.ts';
 import { SUITE, checkAnswer, type Task } from './suite.ts';
-import type { Variant } from './variants.ts';
+import { fixturesFor, type Variant } from './variants.ts';
 
 export interface TaskOutcome {
   id: string;
@@ -81,6 +81,8 @@ export function orchestratorFor(variant: Variant, workspace: Workspace, apiKey?:
     verifySteps: variant.verifySteps,
     verifierMode: variant.verifierMode,
     plannerSystemPrompt: variant.plannerSystemPrompt || undefined,
+    verifierSystemPrompt: variant.verifierSystemPrompt || undefined,
+    replannerSystemPrompt: variant.replannerSystemPrompt || undefined,
   });
 }
 
@@ -93,8 +95,9 @@ export function render(v: unknown, max = 400): string {
 export async function runTask(task: Task, opts: RunTaskOptions): Promise<TaskOutcome> {
   const { variant, workspace } = opts;
   // Every task starts from the same clean workspace, so no run can be
-  // contaminated by the one before it.
-  await workspace.reset(SUITE.fixtures.files);
+  // contaminated by the one before it. Files the variant brought are seeded
+  // alongside the suite's own.
+  await workspace.reset(fixturesFor(variant));
 
   const base = {
     id: task.id,

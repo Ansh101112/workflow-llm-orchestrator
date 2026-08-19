@@ -152,8 +152,12 @@ export interface OrchestratorConfig {
   // How many times the planner may be handed its validation errors and asked
   // to fix them before we give up.
   maxPlanRepairs?: number;
-  // Replace the planner's instructions. Unset uses the built-in prompt.
+  // Replace the instructions given to each stage. Unset uses the built-in
+  // prompt. These are the three places a wrapper's own behaviour lives, so all
+  // three are swappable rather than just the first one.
   plannerSystemPrompt?: string;
+  verifierSystemPrompt?: string;
+  replannerSystemPrompt?: string;
   // How many independent steps can run at once
   concurrency?: number;
   onEvent?: (e: TraceEvent) => void;

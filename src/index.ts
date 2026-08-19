@@ -20,8 +20,9 @@ export { MockProvider } from './llm/mock.ts';
 export { OpenRouterProvider } from './llm/openrouter.ts';
 export { validatePlan } from './planner/schema.ts';
 export { resolveRefs } from './executor/executor.ts';
-export { Verifier, type VerifierMode } from './verifier/verifier.ts';
+export { Verifier, type VerifierMode, VERIFIER_SYSTEM_PROMPT } from './verifier/verifier.ts';
 export { Planner, PLANNER_SYSTEM_PROMPT } from './planner/planner.ts';
+export { Replanner, REPLANNER_SYSTEM_PROMPT } from './replanner/replanner.ts';
 export { formatRun, formatTrace } from './observability/trace.ts';
 
 // This is the main class that ties everything together.
@@ -65,8 +66,8 @@ export class Orchestrator {
       maxStepRetries: config.maxStepRetries ?? 2,
       stepTimeoutMs: config.stepTimeoutMs ?? 30_000,
     });
-    this.verifier = new Verifier(this.llm, config.verifierMode ?? 'full');
-    this.replanner = new Replanner(this.llm, registry, maxSteps);
+    this.verifier = new Verifier(this.llm, config.verifierMode ?? 'full', config.verifierSystemPrompt);
+    this.replanner = new Replanner(this.llm, registry, maxSteps, config.replannerSystemPrompt);
   }
 
   async run(goal: string): Promise<RunResult> {
