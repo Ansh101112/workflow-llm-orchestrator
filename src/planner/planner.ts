@@ -1,4 +1,4 @@
-import type { LLMProvider, Plan } from '../types.ts';
+import type { LLMMessage, LLMProvider, Plan } from '../types.ts';
 import type { ToolRegistry } from '../registry/toolRegistry.ts';
 import { extractJSON } from '../llm/provider.ts';
 import { validatePlan } from './schema.ts';
@@ -75,10 +75,12 @@ export class Planner {
     const maxRepairs = this.opts.maxRepairs ?? 2;
     const maxSteps = this.opts.maxSteps ?? 12;
 
-    const messages = [
-      { role: 'system' as const, content: SYSTEM },
+    // Annotated, not inferred: the repair loop appends 'assistant' turns below,
+    // and an inferred literal type would narrow this to 'system' | 'user'.
+    const messages: LLMMessage[] = [
+      { role: 'system', content: SYSTEM },
       {
-        role: 'user' as const,
+        role: 'user',
         content: `AVAILABLE TOOLS:\n${this.registry.describe()}\n\nGOAL: ${goal}`,
       },
     ];
