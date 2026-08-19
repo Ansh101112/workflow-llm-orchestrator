@@ -6,4 +6,5 @@ evals/results/
 .env
 .vercel
 public/engine.js
+public/engine.js.map
 *.log
