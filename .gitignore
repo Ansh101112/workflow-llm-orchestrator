@@ -1,0 +1,5 @@
+node_modules/
+workspace/
+evals/results/
+.env
+*.log

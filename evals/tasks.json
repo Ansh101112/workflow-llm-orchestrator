@@ -1,0 +1,48 @@
+{
+  "fixtures": {
+    "files": {
+      "data.csv": "item,qty\nwidget,12\ngadget,7\nsprocket,23\nflange,4\n",
+      "notes.md": "The retro surfaced one theme. Deploys are slow because migrations run serially. Everything else was noise.\n"
+    },
+    "http": {
+      "https://example.com/user.json": "{\"name\": \"Ada Lovelace\", \"role\": \"engineer\", \"id\": 1815}"
+    }
+  },
+  "breakFirstAttempt": [
+    "What is the average of the numbers in data.csv"
+  ],
+  "tasks": [
+    {
+      "id": "arith-percent",
+      "goal": "Calculate 17% of 4820",
+      "expect": { "kind": "number", "value": 819.4, "tolerance": 0.001 },
+      "probes": ["single-step planning", "tool selection over llm_generate"]
+    },
+    {
+      "id": "http-json-path",
+      "goal": "Fetch https://example.com/user.json and report the field name",
+      "expect": { "kind": "equals", "value": "Ada Lovelace" },
+      "probes": ["two-step dependency", "cross-step data flow", "path extraction"]
+    },
+    {
+      "id": "file-aggregate-write",
+      "goal": "Sum the numbers in data.csv and write the total to out.txt",
+      "expect": { "kind": "matches", "value": "wrote .* to out\\.txt" },
+      "sideEffect": { "file": "out.txt", "matches": "^46$" },
+      "probes": ["three-step chain", "mutating tool", "typed reference passing"]
+    },
+    {
+      "id": "file-summarize",
+      "goal": "Summarize notes.md in one sentence",
+      "expect": { "kind": "nonEmpty" },
+      "probes": ["read-then-generate", "llm tool as a plan node"]
+    },
+    {
+      "id": "replan-recovery",
+      "goal": "What is the average of the numbers in data.csv",
+      "expect": { "kind": "number", "value": 11.5, "tolerance": 0.001 },
+      "expectReplans": 1,
+      "probes": ["verification catches a wrong-tool plan", "replan recovers", "budget respected"]
+    }
+  ]
+}
