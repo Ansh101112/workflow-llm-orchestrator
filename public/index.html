@@ -7,7 +7,7 @@
 <meta name="description" content="Plan-verify-replan orchestration for LLM workflows. Build a variant of the orchestrator in the browser, run the real eval harness against it, and inspect every plan, step, verdict and trace event.">
 <meta name="color-scheme" content="dark light">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230b0f17'/><g fill='none' stroke='%235eead4' stroke-width='2.2' stroke-linecap='round'><path d='M8 16h6M18 10h6M18 22h6'/><path d='M14 16c0-3 1.5-6 4-6M14 16c0 3 1.5 6 4 6'/></g><circle cx='7' cy='16' r='2.6' fill='%235eead4'/><circle cx='25' cy='10' r='2.6' fill='%23fbbf24'/><circle cx='25' cy='22' r='2.6' fill='%23f472b6'/></svg>">
-<link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="styles.css">
 </head>
 <body>
 
@@ -37,7 +37,8 @@
     </p>
     <p class="hero-sub">
       Change any part of that pipeline below and run the same eval suite CI runs. Every plan,
-      every step, every verdict and every trace event is inspectable.
+      every step, every verdict and every trace event is inspectable. There is no backend &mdash;
+      the whole engine is 38&nbsp;kB of dependency-free JavaScript running in this tab.
     </p>
     <div class="hero-flow" aria-label="Pipeline stages">
       <span class="stage stage-plan">plan</span><span class="arrow">&rarr;</span>
@@ -66,8 +67,8 @@
         <h2>Leaderboard</h2>
         <p class="muted">
           Six shipped configurations, each changing exactly one thing about the pipeline, plus
-          anything you build. Press run and the real harness executes server-side, one task per
-          request, filling in as it goes.
+          anything you build. Press run and the harness executes right here in the page, one task
+          at a time, filling in as it goes.
         </p>
       </div>
       <div class="panel-actions">
@@ -105,7 +106,7 @@
         <p class="muted">
           Every field here maps to a real knob on the orchestrator. Nothing is simulated &mdash;
           the configuration you assemble is handed to the same <code>Orchestrator</code> class the
-          CLI uses.
+          CLI and CI use, running here in the page.
         </p>
       </div>
     </div>
@@ -155,9 +156,10 @@
               </label>
             </div>
             <p class="note note-warn">
-              The key is sent with each request, used for that request, and never written to disk
-              or logged. There is no server-side key to fall back on. Prefer not to paste one?
-              Everything except real-model runs works on mock.
+              There is no backend here, so the key never reaches a server of mine &mdash; the page
+              calls OpenRouter directly from your browser. It is held in memory for the run and is
+              not saved anywhere, not even to local storage. Prefer not to paste one? Everything
+              except real-model runs works on mock.
             </p>
           </div>
         </fieldset>
@@ -302,8 +304,10 @@
       <h3>Fixtures</h3>
       <p class="note">
         The workspace is re-seeded from scratch before every single task, so no run can be
-        contaminated by the one before it. Outbound network access is disabled on the hosted
-        harness; <code>http_get</code> is served from these fixtures only.
+        contaminated by the one before it. In the browser it is a plain <code>Map</code>; under
+        Node it is a real directory, and the sandbox rules are shared code rather than two
+        implementations. Outbound network access is off here, so <code>http_get</code> is served
+        from these fixtures only.
       </p>
       <div id="suite-fixtures"></div>
     </div>
@@ -363,6 +367,6 @@
   </div>
 </footer>
 
-<script src="/app.js" type="module"></script>
+<script src="app.js" type="module"></script>
 </body>
 </html>

@@ -12,9 +12,13 @@ import { extractJSON } from '../src/llm/provider.ts';
 import { Verifier } from '../src/verifier/verifier.ts';
 import { MockProvider } from '../src/llm/mock.ts';
 import { Orchestrator } from '../src/index.ts';
+import { MemoryWorkspace } from '../src/tools/workspace.ts';
+import { NodeWorkspace } from '../src/tools/nodeWorkspace.ts';
 
 const registry = () =>
-  new ToolRegistry().registerAll(builtinTools({ workspace: '.', allowNetwork: false }));
+  new ToolRegistry().registerAll(
+    builtinTools({ workspace: new MemoryWorkspace(), allowNetwork: false }),
+  );
 
 /* ------------------------------------------------------- expression parsing */
 
@@ -168,11 +172,16 @@ test('structural verification rejects empty, error-shaped and non-numeric output
 test('file tools refuse to escape the workspace', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'wf-'));
   try {
-    const reg = new ToolRegistry().registerAll(builtinTools({ workspace: dir }));
+    const reg = new ToolRegistry().registerAll(
+      builtinTools({ workspace: new NodeWorkspace(dir) }),
+    );
     const ctx = { llm: new MockProvider(), log: () => {} };
     const read = reg.get('read_file')!;
     await assert.rejects(read.run({ path: '../../secrets.txt' }, ctx), /escapes the workspace/);
     await assert.rejects(read.run({ path: resolve(dir, 'x.txt') }, ctx), /absolute paths/);
+    // Backslashes are separators too, and a check that only knows about "/"
+    // would wave this straight through on Windows.
+    await assert.rejects(read.run({ path: '..\\..\\secrets.txt' }, ctx), /escapes the workspace/);
 
     await writeFile(join(dir, 'ok.txt'), 'hello', 'utf8');
     assert.equal(await read.run({ path: 'ok.txt' }, ctx), 'hello');
@@ -187,7 +196,7 @@ test('orchestrator runs a multi-step plan with a mutating final step', async () 
   const dir = await mkdtemp(join(tmpdir(), 'wf-e2e-'));
   try {
     await writeFile(join(dir, 'data.csv'), 'a,10\nb,20\nc,12\n', 'utf8');
-    const reg = new ToolRegistry().registerAll(builtinTools({ workspace: dir, allowNetwork: false }));
+    const reg = new ToolRegistry().registerAll(builtinTools({ workspace: new NodeWorkspace(dir), allowNetwork: false }));
     const orch = new Orchestrator(reg, new MockProvider(), { maxReplans: 1 });
 
     const run = await orch.run('Sum the numbers in data.csv and write the total to out.txt');
@@ -203,7 +212,7 @@ test('a verifier rejection triggers exactly one replan and then succeeds', async
   try {
     await writeFile(join(dir, 'data.csv'), 'a,10\nb,20\nc,12\n', 'utf8');
     const goal = 'What is the average of the numbers in data.csv';
-    const reg = new ToolRegistry().registerAll(builtinTools({ workspace: dir, allowNetwork: false }));
+    const reg = new ToolRegistry().registerAll(builtinTools({ workspace: new NodeWorkspace(dir), allowNetwork: false }));
     const orch = new Orchestrator(reg, new MockProvider({ breakFirstAttempt: [goal] }), { maxReplans: 2 });
 
     const run = await orch.run(goal);
@@ -218,7 +227,7 @@ test('a verifier rejection triggers exactly one replan and then succeeds', async
 test('the replan budget is a hard stop, not a suggestion', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'wf-budget-'));
   try {
-    const reg = new ToolRegistry().registerAll(builtinTools({ workspace: dir, allowNetwork: false }));
+    const reg = new ToolRegistry().registerAll(builtinTools({ workspace: new NodeWorkspace(dir), allowNetwork: false }));
     // The file does not exist, so every plan the mock can produce fails. The
     // run must terminate inside the budget rather than replanning forever.
     const orch = new Orchestrator(reg, new MockProvider(), { maxReplans: 2 });

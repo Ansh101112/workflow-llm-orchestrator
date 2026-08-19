@@ -9,11 +9,11 @@
   },
   "scripts": {
     "start": "node src/cli.ts",
-    "dev": "node dev-server.ts",
+    "build": "node build.ts",
+    "dev": "node build.ts --serve",
     "demo": "node src/cli.ts --trace \"sum the numbers in data.csv and write the total to out.txt\"",
     "test": "node --test \"tests/**/*.test.ts\"",
     "eval": "node evals/run.ts",
-    "eval:all": "node evals/run.ts --list",
     "typecheck": "tsc --noEmit"
   },
   "keywords": [
@@ -32,6 +32,7 @@
   "dependencies": {},
   "devDependencies": {
     "@types/node": "^22.10.0",
+    "esbuild": "^0.24.0",
     "typescript": "^5.7.0"
   }
 }

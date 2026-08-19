@@ -1,5 +1,10 @@
 import type { LLMMessage, LLMOptions, LLMProvider, LLMResponse } from '../types.ts';
 
+// There is no `process` in a browser tab, and touching it unguarded would throw
+// at module load -- before anyone had a chance to pass a key in explicitly.
+const env = (key: string): string =>
+  (typeof process !== 'undefined' ? process.env?.[key] : undefined) ?? '';
+
 // The real model backend, through OpenRouter.
 //
 // OpenRouter gives one API for lots of different models, so I can run the same
@@ -13,15 +18,15 @@ export class OpenRouterProvider implements LLMProvider {
   private readonly baseUrl: string;
 
   constructor(
-    model = process.env.OPENROUTER_MODEL ?? 'anthropic/claude-sonnet-4.5',
-    apiKey = process.env.OPENROUTER_API_KEY ?? '',
+    model = env('OPENROUTER_MODEL') || 'anthropic/claude-sonnet-4.5',
+    apiKey = env('OPENROUTER_API_KEY'),
     baseUrl = 'https://openrouter.ai/api/v1',
   ) {
     this.model = model;
     this.apiKey = apiKey;
     this.baseUrl = baseUrl;
     if (!this.apiKey) {
-      throw new Error('OPENROUTER_API_KEY is not set (copy .env.example to .env)');
+      throw new Error('no OpenRouter API key (set OPENROUTER_API_KEY, or pass one in)');
     }
     this.name = `openrouter:${this.model}`;
   }

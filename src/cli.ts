@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { Orchestrator } from './index.ts';
 import { ToolRegistry } from './registry/toolRegistry.ts';
 import { builtinTools } from './tools/builtins.ts';
+import { NodeWorkspace } from './tools/nodeWorkspace.ts';
 import { MockProvider } from './llm/mock.ts';
 import { OpenRouterProvider } from './llm/openrouter.ts';
 import { formatRun, formatTrace } from './observability/trace.ts';
@@ -31,14 +31,10 @@ async function main() {
     process.exit(2);
   }
 
-  const workspace = resolve(flag('workspace', 'workspace')!);
-  await mkdir(workspace, { recursive: true });
-  // Seed a sample file so the demo goals have something to read.
-  await writeFile(
-    resolve(workspace, 'data.csv'),
-    'item,qty\nwidget,12\ngadget,7\nsprocket,23\nflange,4\n',
-    'utf8',
-  );
+  const workspace = new NodeWorkspace(resolve(flag('workspace', 'workspace')!));
+  // Seed a sample file so the demo goals have something to read. Written rather
+  // than reset -- this is a directory the user chose, not a scratch one.
+  await workspace.write('data.csv', 'item,qty\nwidget,12\ngadget,7\nsprocket,23\nflange,4\n');
 
   const provider: LLMProvider =
     flag('provider', 'mock') === 'openrouter' ? new OpenRouterProvider() : new MockProvider();

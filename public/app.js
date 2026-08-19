@@ -1,11 +1,16 @@
 /* ------------------------------------------------------------------ *
  * workflow-llm-orchestrator -- live harness frontend
  *
- * No framework, no build step, no dependencies. The server owns every
- * definition that matters (tools, tasks, baselines, defaults) and hands them
- * over in one /api/meta call, so there is no second copy of the truth in here
- * to go stale.
+ * No framework, no server. engine.js is the orchestrator itself -- planner,
+ * plan validator, DAG executor, verifier, replanner and the eval harness --
+ * bundled for the browser and running in this tab.
+ *
+ * Everything that could go stale (the tool list, the tasks, the baselines, the
+ * planner prompt) is read out of the engine at load time rather than written
+ * down again here, so there is no second copy of the truth to drift.
  * ------------------------------------------------------------------ */
+
+import { meta, runHarnessTask, runGoal } from './engine.js';
 
 const $  = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -56,31 +61,25 @@ const allVariants = () => [...(state.meta?.baselines ?? []), ...state.mine];
 const findVariant = (id) => allVariants().find((v) => v.id === id);
 
 /* ------------------------------------------------------------------ *
- * api
+ * scheduling
  * ------------------------------------------------------------------ */
 
-async function post(path, body) {
-  const res = await fetch(path, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  const data = await res.json().catch(() => ({ error: `${res.status} ${res.statusText}` }));
-  if (!res.ok) throw new Error(data.error || `request failed (${res.status})`);
-  return data;
-}
+/**
+ * Hand the browser a chance to paint.
+ *
+ * The engine is fast enough on the mock provider that a whole sweep finishes
+ * inside a single frame, which would mean the progress counter never actually
+ * appears -- the table would sit still and then be finished. Yielding between
+ * tasks costs nothing and makes the run legible.
+ */
+const yieldToPaint = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
 
-/** Run at most `n` jobs at a time. Keeps a full sweep quick without stampeding. */
-async function pool(items, n, fn) {
-  const queue = [...items.entries()];
-  const workers = Array.from({ length: Math.min(n, queue.length) }, async () => {
-    for (;;) {
-      const next = queue.shift();
-      if (!next) return;
-      await fn(next[1], next[0]);
-    }
-  });
-  await Promise.all(workers);
+/** Run jobs one at a time, yielding between them. */
+async function pool(items, _n, fn) {
+  for (const item of items) {
+    await fn(item);
+    await yieldToPaint();
+  }
 }
 
 /* ------------------------------------------------------------------ *
@@ -153,7 +152,7 @@ function layoutPlan(steps) {
   };
 }
 
-function renderDag(plan, statusById, meta = {}) {
+function renderDag(plan, statusById, opts = {}) {
   const steps = plan.steps ?? [];
   if (!steps.length) return '<p class="empty">No plan was produced.</p>';
 
@@ -207,7 +206,7 @@ function renderDag(plan, statusById, meta = {}) {
     </div>
     <div class="dag-legend">
       <span>${steps.length} step${steps.length === 1 ? '' : 's'} &middot; ${note}</span>
-      ${meta.legend === false ? '' : `
+      ${opts.legend === false ? '' : `
         <span><i style="border-color:var(--pass)"></i>succeeded</span>
         <span><i style="border-color:var(--fail)"></i>failed</span>
         <span><i style="border-color:var(--ink-faint);border-style:dashed"></i>skipped</span>`}
@@ -442,19 +441,14 @@ async function runVariant(variant, onProgress) {
   onProgress?.();
 
   const taskIds = variant.tasks?.length ? variant.tasks : state.meta.tasks.map((t) => t.id);
-  // A real model behind this means real rate limits; do not fan out.
-  const width = variant.provider === 'openrouter' ? 1 : 3;
 
   try {
-    await pool(taskIds, width, async (taskId) => {
-      const data = await post('/api/harness', {
+    await pool(taskIds, 1, async (taskId) => {
+      entry.outcomes.push(await runHarnessTask(
         variant,
         taskId,
-        apiKey: variant.provider === 'openrouter' ? state.apiKey : undefined,
-      });
-      entry.outcomes.push(data.outcome);
-      // Requests finish out of order; keep the suite order so the table is stable.
-      entry.outcomes.sort((a, b) => taskIds.indexOf(a.id) - taskIds.indexOf(b.id));
+        variant.provider === 'openrouter' ? state.apiKey : undefined,
+      ));
       onProgress?.();
     });
   } catch (err) {
@@ -520,8 +514,8 @@ function renderBoard() {
 
   const ran = allVariants().filter((v) => state.results.get(v.id)?.outcomes.length).length;
   $('#board-note').innerHTML = ran
-    ? `Every number above came from running the suite just now, server-side. Press <b>Inspect</b> on a row for the plan graph, every step and the full trace.`
-    : `Nothing has been run yet. Under the mock provider the suite is deterministic, so these numbers are reproducible &mdash; the same variant always scores the same.`;
+    ? `Every number above came from running the suite just now, in this tab. Press <b>Inspect</b> on a row for the plan graph, every step and the full trace.`
+    : `Nothing has been run yet. Under the mock provider the suite is deterministic, so these numbers are reproducible &mdash; the same configuration always scores the same, on any machine.`;
 }
 
 function openDrawer(variant, entry) {
@@ -691,11 +685,11 @@ async function runPlayground() {
   out.innerHTML = '<div class="card"><span class="spinner"></span> running&hellip;</div>';
 
   try {
-    const data = await post('/api/run', {
+    const data = await runGoal(
       variant,
       goal,
-      apiKey: variant.provider === 'openrouter' ? state.apiKey : undefined,
-    });
+      variant.provider === 'openrouter' ? state.apiKey : undefined,
+    );
     // Dress the ad-hoc run up as an outcome so it renders with the same code.
     const outcome = {
       id: goal.length > 52 ? `${goal.slice(0, 52)}...` : goal,
@@ -897,7 +891,7 @@ function wire() {
     renderBoard();
     buildPlayground();
     $('#builder-status').textContent =
-      `Saved to your leaderboard. It lives in this browser only — use the share link to send it anywhere else.`;
+      'Saved to your leaderboard. It lives in this browser only — use the share link to send it anywhere else.';
   });
 
   $('#share-variant').addEventListener('click', () => copy(shareLink(currentVariant()), $('#builder-status'), 'Share link'));
@@ -942,15 +936,11 @@ function wire() {
 
 async function boot() {
   try {
-    const res = await fetch('/api/meta');
-    if (!res.ok) throw new Error(`meta responded ${res.status}`);
-    state.meta = await res.json();
+    state.meta = meta();
   } catch (err) {
     document.querySelector('main').innerHTML =
-      `<div class="card"><h3>The harness API did not answer</h3>
-       <p class="err">${esc(err.message)}</p>
-       <p class="note">The page is static, so it loaded fine; the serverless function behind
-       <code>/api/meta</code> is what failed.</p></div>`;
+      `<div class="card"><h3>The engine failed to start</h3>
+       <p class="err">${esc(err.message)}</p></div>`;
     return;
   }
 

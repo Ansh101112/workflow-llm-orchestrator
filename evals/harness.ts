@@ -1,17 +1,20 @@
 // One task, one variant, one measured outcome.
 //
-// This module is the only place a task actually runs. The CLI (evals/run.ts),
-// CI, and the web API all call into here, which is the point: the number shown
-// on the website and the number gating CI come from the same code path, not
-// from two implementations that agree until they quietly stop agreeing.
+// This module is the only place a task actually runs. The CLI, CI, and the
+// website all call into here, which is the point: the number in the browser and
+// the number gating CI come from the same code path, not from two
+// implementations that agree until they quietly stop agreeing.
+//
+// It imports nothing from node:*. The filesystem arrives as a Workspace, so the
+// browser hands it a Map and the CLI hands it a directory, and neither one gets
+// its own copy of the harness.
 
-import { readFile, writeFile, mkdir, rm, readdir } from 'node:fs/promises';
-import { resolve } from 'node:path';
 import { Orchestrator } from '../src/index.ts';
 import { ToolRegistry } from '../src/registry/toolRegistry.ts';
 import { builtinTools } from '../src/tools/builtins.ts';
 import { MockProvider } from '../src/llm/mock.ts';
 import { OpenRouterProvider } from '../src/llm/openrouter.ts';
+import type { Workspace, WorkspaceFile } from '../src/tools/workspace.ts';
 import type { LLMProvider, RunResult } from '../src/types.ts';
 import { SUITE, checkAnswer, type Task } from './suite.ts';
 import type { Variant } from './variants.ts';
@@ -34,34 +37,29 @@ export interface TaskOutcome {
   // The answer, rendered for display.
   answer: string;
   // Files the run left behind, so a side effect can be shown rather than claimed.
-  workspace: { path: string; content: string }[];
+  workspace: WorkspaceFile[];
   // Full detail: plan, every step, every trace event. Populated for the UI.
   run?: RunResult;
 }
 
 export interface RunTaskOptions {
   variant: Variant;
-  // A writable directory. Wiped and re-seeded with the fixtures before each run.
-  workspace: string;
-  // Supplied per-request by the web API; the CLI reads the environment instead.
+  // Wiped and re-seeded with the fixtures before each run.
+  workspace: Workspace;
+  // Supplied per-run by the caller; the CLI falls back to the environment.
   apiKey?: string;
   // Keep the full RunResult on the outcome. The CLI does not need it.
   includeRun?: boolean;
 }
 
-const MAX_FILE_PREVIEW = 4000;
-
 export function makeProvider(variant: Variant, apiKey?: string): LLMProvider {
   if (variant.provider === 'openrouter') {
-    return new OpenRouterProvider(
-      variant.model || undefined,
-      apiKey || process.env.OPENROUTER_API_KEY || '',
-    );
+    return new OpenRouterProvider(variant.model || undefined, apiKey || undefined);
   }
   return new MockProvider({ breakFirstAttempt: SUITE.breakFirstAttempt });
 }
 
-export function makeRegistry(variant: Variant, workspace: string): ToolRegistry {
+export function makeRegistry(variant: Variant, workspace: Workspace): ToolRegistry {
   const all = builtinTools({
     workspace,
     httpFixtures: SUITE.fixtures.http,
@@ -72,49 +70,8 @@ export function makeRegistry(variant: Variant, workspace: string): ToolRegistry 
   return new ToolRegistry().registerAll(all.filter((t) => variant.tools.includes(t.name)));
 }
 
-export async function seedWorkspace(workspace: string): Promise<void> {
-  await rm(workspace, { recursive: true, force: true });
-  await mkdir(workspace, { recursive: true });
-  for (const [name, content] of Object.entries(SUITE.fixtures.files)) {
-    await writeFile(resolve(workspace, name), content, 'utf8');
-  }
-}
-
-async function snapshotWorkspace(workspace: string): Promise<{ path: string; content: string }[]> {
-  try {
-    const names = await readdir(workspace);
-    const out: { path: string; content: string }[] = [];
-    for (const name of names.sort()) {
-      try {
-        const content = await readFile(resolve(workspace, name), 'utf8');
-        out.push({
-          path: name,
-          content: content.length > MAX_FILE_PREVIEW
-            ? `${content.slice(0, MAX_FILE_PREVIEW)}\n...[truncated]`
-            : content,
-        });
-      } catch {
-        // A directory, or not text. Not worth reporting either way.
-      }
-    }
-    return out;
-  } catch {
-    return [];
-  }
-}
-
-export function render(v: unknown, max = 400): string {
-  if (v === undefined) return '(none)';
-  const s = typeof v === 'string' ? v : JSON.stringify(v);
-  return s.length > max ? `${s.slice(0, max)}...` : s;
-}
-
-export async function runTask(task: Task, opts: RunTaskOptions): Promise<TaskOutcome> {
-  const { variant, workspace } = opts;
-  await seedWorkspace(workspace);
-
-  const registry = makeRegistry(variant, workspace);
-  const orch = new Orchestrator(registry, makeProvider(variant, opts.apiKey), {
+export function orchestratorFor(variant: Variant, workspace: Workspace, apiKey?: string): Orchestrator {
+  return new Orchestrator(makeRegistry(variant, workspace), makeProvider(variant, apiKey), {
     maxReplans: variant.maxReplans,
     maxSteps: variant.maxSteps,
     maxStepRetries: variant.maxStepRetries,
@@ -125,6 +82,19 @@ export async function runTask(task: Task, opts: RunTaskOptions): Promise<TaskOut
     verifierMode: variant.verifierMode,
     plannerSystemPrompt: variant.plannerSystemPrompt || undefined,
   });
+}
+
+export function render(v: unknown, max = 400): string {
+  if (v === undefined) return '(none)';
+  const s = typeof v === 'string' ? v : JSON.stringify(v);
+  return s.length > max ? `${s.slice(0, max)}...` : s;
+}
+
+export async function runTask(task: Task, opts: RunTaskOptions): Promise<TaskOutcome> {
+  const { variant, workspace } = opts;
+  // Every task starts from the same clean workspace, so no run can be
+  // contaminated by the one before it.
+  await workspace.reset(SUITE.fixtures.files);
 
   const base = {
     id: task.id,
@@ -135,7 +105,7 @@ export async function runTask(task: Task, opts: RunTaskOptions): Promise<TaskOut
 
   let run: RunResult;
   try {
-    run = await orch.run(task.goal);
+    run = await orchestratorFor(variant, workspace, opts.apiKey).run(task.goal);
   } catch (err) {
     return {
       ...base,
@@ -159,7 +129,7 @@ export async function runTask(task: Task, opts: RunTaskOptions): Promise<TaskOut
 
   if (task.sideEffect) {
     try {
-      const content = await readFile(resolve(workspace, task.sideEffect.file), 'utf8');
+      const content = await workspace.read(task.sideEffect.file);
       if (!new RegExp(task.sideEffect.matches).test(content.trim())) {
         ok = false;
         checks.push(`${task.sideEffect.file} contains "${content.trim()}", expected /${task.sideEffect.matches}/`);
@@ -174,8 +144,6 @@ export async function runTask(task: Task, opts: RunTaskOptions): Promise<TaskOut
     ok = false;
     checks.push(`expected ${task.expectReplans} replan(s), observed ${run.replans}`);
   }
-
-  const files = await snapshotWorkspace(workspace);
 
   return {
     ...base,
@@ -193,7 +161,7 @@ export async function runTask(task: Task, opts: RunTaskOptions): Promise<TaskOut
     completionTokens: run.usage.completionTokens,
     llmCalls: run.usage.calls,
     answer: render(run.answer),
-    workspace: files,
+    workspace: await workspace.snapshot(),
     run: opts.includeRun ? run : undefined,
   };
 }

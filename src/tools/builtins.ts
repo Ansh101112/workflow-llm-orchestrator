@@ -1,6 +1,5 @@
-import { readFile, writeFile, mkdir, readdir } from 'node:fs/promises';
-import { resolve, relative, dirname, isAbsolute } from 'node:path';
 import type { ToolSpec } from '../types.ts';
+import type { Workspace } from './workspace.ts';
 
 // The tools that ship with the project.
 //
@@ -11,11 +10,17 @@ import type { ToolSpec } from '../types.ts';
 //    would turn a bad model output into running arbitrary code.
 //
 // 2. File tools can only touch one folder (the workspace). Paths with ../ are
-//    rejected outright rather than cleaned up and allowed through.
+//    rejected outright rather than cleaned up and allowed through. That check
+//    lives in workspace.ts so there is one copy of it no matter which backing
+//    store is in use.
+//
+// Nothing in this file imports node:*, which is what lets the browser build run
+// the same tools against an in-memory workspace.
 
 export interface BuiltinOptions {
-  // The only folder file tools are allowed inside
-  workspace: string;
+  // Where the file tools are allowed to read and write. A real directory under
+  // Node, a Map in the browser.
+  workspace: Workspace;
   // Fake HTTP responses (url -> body) so tests and evals run offline
   httpFixtures?: Record<string, string>;
   // false = block real network calls completely
@@ -23,18 +28,7 @@ export interface BuiltinOptions {
 }
 
 export function builtinTools(opts: BuiltinOptions): ToolSpec[] {
-  const root = resolve(opts.workspace);
-
-  const safePath = (p: unknown): string => {
-    if (typeof p !== 'string' || !p.trim()) throw new Error('path must be a non-empty string');
-    if (isAbsolute(p)) throw new Error(`absolute paths are not allowed: ${p}`);
-    const full = resolve(root, p);
-    const rel = relative(root, full);
-    if (rel.startsWith('..') || isAbsolute(rel)) {
-      throw new Error(`path escapes the workspace sandbox: ${p}`);
-    }
-    return full;
-  };
+  const ws = opts.workspace;
 
   return [
     {
@@ -137,7 +131,7 @@ export function builtinTools(opts: BuiltinOptions): ToolSpec[] {
       costHint: 'free',
       parameters: { path: { type: 'string', description: 'workspace-relative path' } },
       async run(args) {
-        return await readFile(safePath(args.path), 'utf8');
+        return await ws.read(String(args.path ?? ''));
       },
     },
 
@@ -149,7 +143,7 @@ export function builtinTools(opts: BuiltinOptions): ToolSpec[] {
         path: { type: 'string', description: 'workspace-relative directory', required: false },
       },
       async run(args) {
-        return await readdir(safePath((args.path as string) ?? '.'));
+        return await ws.list((args.path as string) ?? '.');
       },
     },
 
@@ -163,10 +157,8 @@ export function builtinTools(opts: BuiltinOptions): ToolSpec[] {
         content: { type: 'string', description: 'text to write' },
       },
       async run(args) {
-        const full = safePath(args.path);
-        await mkdir(dirname(full), { recursive: true });
         const content = typeof args.content === 'string' ? args.content : JSON.stringify(args.content);
-        await writeFile(full, content, 'utf8');
+        await ws.write(String(args.path ?? ''), content);
         return `wrote ${content.length} bytes to ${args.path}`;
       },
     },

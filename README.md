@@ -1,5 +1,9 @@
 # workflow-llm-orchestrator
 
+**[Open the live harness →](https://ansh101112.github.io/workflow-llm-orchestrator/)**
+Build your own configuration of the orchestrator, run the eval suite against it,
+and inspect every plan, step, verdict and trace event. No signup, no backend.
+
 You give it a goal in plain English. It asks an LLM for a **plan**, checks that
 plan is actually valid, runs the steps (in parallel where it can), verifies the
 results, and if something is wrong it fixes the plan and retries — keeping
@@ -35,10 +39,18 @@ actually runs.
 
 ## The live harness
 
-There's a website. You can assemble your own configuration of the orchestrator
-in the browser — pick which tools exist, set the replan budget, turn the
-verifier down, rewrite the planner prompt — press **Run the harness**, and the
-real engine executes server-side against the same eval suite CI runs.
+[**ansh101112.github.io/workflow-llm-orchestrator**](https://ansh101112.github.io/workflow-llm-orchestrator/)
+
+Assemble your own configuration of the orchestrator in the browser — pick which
+tools exist, set the replan budget, turn the verifier down, rewrite the planner
+prompt — press **Run the harness**, and the engine runs the same eval suite CI
+runs.
+
+There is no server. The planner, the plan validator, the DAG executor, the
+verifier, the replanner and the eval harness are 38 kB of dependency-free
+JavaScript running in the tab. It is not a scaled-down copy for demo purposes:
+`web/browser.ts` imports the same `evals/harness.ts` the CLI does and hands it a
+`MemoryWorkspace` instead of a directory. That is the entire difference.
 
 You get the scorecard, and you can open any task and see:
 
@@ -50,12 +62,13 @@ You get the scorecard, and you can open any task and see:
   prove it
 
 Configurations save to your browser and get a share link that reproduces the
-exact run, because under the mock provider the suite is deterministic.
+exact run, because under the mock provider the suite is deterministic — the same
+configuration scores the same on anyone's machine.
 
-To run the site locally:
+To run it locally:
 
 ```bash
-npm run dev      # http://localhost:3000
+npm run dev      # builds, watches, serves on http://localhost:3000
 ```
 
 ## Why plan first instead of step-by-step
@@ -128,7 +141,7 @@ answer: 11.5 | replans: 1 | success: true
 ## Tests and evals
 
 ```bash
-npm test                                            # 32 tests
+npm test                                            # 41 tests
 npm run eval                                        # offline, same result every time
 npm run eval -- --list                              # the shipped configurations
 npm run eval -- --variant no-verifier               # run one of them
@@ -233,6 +246,8 @@ src/
   replanner/   fixes a plan using the actual error
   registry/    the tool list + argument checking
   tools/       calculator, aggregate, json_extract, http_get, files, llm_generate
+               workspace.ts  the sandbox rules + an in-memory backing store
+               nodeWorkspace.ts  the same interface over a real directory
   llm/         provider interface, OpenRouter, offline mock
   observability/  the run log
 evals/
@@ -240,10 +255,10 @@ evals/
   harness.ts   runs one task against one configuration -- the only place a task runs
   variants.ts  the six shipped configurations, and validation of untrusted ones
   run.ts       the command line front end
-api/           three serverless functions: metadata, one eval task, one ad-hoc goal
-public/        the website. no framework, no build step
-dev-server.ts  serves public/ and mounts api/ locally
-tests/         32 tests, plain node --test, no framework
+web/browser.ts the browser entry point: same harness, MemoryWorkspace instead of a directory
+public/        the website. no framework, no dependencies, one <script>
+build.ts       bundles the engine for the browser; --serve to work on it
+tests/         41 tests, plain node --test, no framework
 docs/ARCHITECTURE.md    how each stage works and why
 docs/RELATED_WORK.md    the papers this is based on
 ```
@@ -252,18 +267,29 @@ The website and CI call the same `runTask` in `evals/harness.ts`. That's
 deliberate: a number on a project page that came from a second implementation is
 a number that agrees with CI right up until it quietly stops.
 
-## Deploying the harness
+The same reasoning produced `tools/workspace.ts`. The file tools need a
+filesystem, and the browser hasn't got one — but writing a second `read_file`
+for the browser would have meant a second copy of the `../` check, and two
+copies of a sandbox rule eventually disagree. So the rules live in one place and
+only the backing store changes: a directory under Node, a `Map` in the tab. The
+test suite runs every behavioural test against both.
 
-The repo deploys to Vercel with no configuration — `vercel.json` points the
-static output at `public/` and the three files in `api/` become functions. There
-is no database and no server-side API key: configurations live in the visitor's
-browser, share links carry the whole config, and real-model runs require the
-visitor to supply their own OpenRouter key, which is used for that request and
-never stored.
+## Deploying
 
-Outbound network access is disabled in the hosted harness. `http_get` is served
-from fixtures only, so a goal typed into the playground can't be used to make the
-deployment fetch arbitrary URLs.
+Pushing to `main` runs the tests, and only a green build gets published to
+GitHub Pages — the site reports eval numbers, so shipping one whose evals didn't
+pass would be publishing a lie. The workflow enables Pages through the API on
+first run, so a fork needs no repository settings changed.
+
+It's a static site with no backend, which also means no database and no
+server-side API key. Configurations live in the visitor's browser, share links
+carry the whole config in the URL fragment, and real-model runs need the visitor
+to supply their own OpenRouter key — which goes straight from their browser to
+OpenRouter and is never stored.
+
+Outbound network access is off in the hosted build: `http_get` is served from
+fixtures only, so a goal typed into the playground can't make it fetch arbitrary
+URLs.
 
 ## What it doesn't do
 

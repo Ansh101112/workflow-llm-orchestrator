@@ -19,8 +19,7 @@
     "src",
     "tests",
     "evals",
-    "api",
-    "lib",
-    "dev-server.ts"
+    "web",
+    "build.ts"
   ]
 }

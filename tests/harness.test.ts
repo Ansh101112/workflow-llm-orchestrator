@@ -9,6 +9,8 @@ import { Planner } from '../src/planner/planner.ts';
 import { MockProvider } from '../src/llm/mock.ts';
 import { ToolRegistry } from '../src/registry/toolRegistry.ts';
 import { builtinTools } from '../src/tools/builtins.ts';
+import { MemoryWorkspace } from '../src/tools/workspace.ts';
+import { NodeWorkspace } from '../src/tools/nodeWorkspace.ts';
 import type { LLMMessage, LLMProvider, LLMResponse, PlanStep, StepResult } from '../src/types.ts';
 import { SUITE, checkAnswer } from '../evals/suite.ts';
 import { runTask, summarize, makeRegistry } from '../evals/harness.ts';
@@ -88,7 +90,9 @@ test("verifier 'full' does reach the judge", async () => {
 
 test('a custom planner prompt replaces the built-in one', async () => {
   const spy = new SpyProvider();
-  const reg = new ToolRegistry().registerAll(builtinTools({ workspace: '.', allowNetwork: false }));
+  const reg = new ToolRegistry().registerAll(
+    builtinTools({ workspace: new MemoryWorkspace(), allowNetwork: false }),
+  );
   const marker = 'CUSTOM PROMPT UNDER TEST';
 
   await new Planner(spy, reg, { systemPrompt: marker, maxRepairs: 0 }).plan('anything');
@@ -138,7 +142,7 @@ test('an empty tool or task selection falls back rather than producing a dead ru
 });
 
 test('the registry only ever exposes the tools a variant selected', () => {
-  const reg = makeRegistry({ ...DEFAULT_VARIANT, tools: ['calculator', 'read_file'] }, '.');
+  const reg = makeRegistry({ ...DEFAULT_VARIANT, tools: ['calculator', 'read_file'] }, new MemoryWorkspace());
   assert.deepEqual(reg.names(), ['calculator', 'read_file']);
   // The planner prompt is built from the registry, so a dropped tool is
   // genuinely invisible to the model rather than merely blocked at call time.
@@ -146,7 +150,7 @@ test('the registry only ever exposes the tools a variant selected', () => {
 });
 
 test('the hosted harness never enables outbound network access', async () => {
-  const reg = makeRegistry(DEFAULT_VARIANT, '.');
+  const reg = makeRegistry(DEFAULT_VARIANT, new MemoryWorkspace());
   const http = reg.get('http_get')!;
   const log = () => {};
   // A fixture URL is served.
@@ -187,7 +191,7 @@ test('turning verification off lets a wrong answer through, and the grader catch
   try {
     const task = SUITE.tasks.find((t) => t.id === 'replan-recovery')!;
     const variant = BASELINES.find((b) => b.id === 'no-verifier')!;
-    const outcome = await runTask(task, { variant, workspace: dir, includeRun: true });
+    const outcome = await runTask(task, { variant, workspace: new NodeWorkspace(dir), includeRun: true });
 
     // This is the whole point of the baseline: the run is happy, the answer is
     // garbage, and only an external check notices.
@@ -205,7 +209,7 @@ test('the reference baseline recovers from the same wrong plan', async () => {
   try {
     const task = SUITE.tasks.find((t) => t.id === 'replan-recovery')!;
     const variant = BASELINES.find((b) => b.id === 'reference')!;
-    const outcome = await runTask(task, { variant, workspace: dir, includeRun: true });
+    const outcome = await runTask(task, { variant, workspace: new NodeWorkspace(dir), includeRun: true });
 
     assert.equal(outcome.passed, true, outcome.reason);
     assert.equal(outcome.replans, 1);

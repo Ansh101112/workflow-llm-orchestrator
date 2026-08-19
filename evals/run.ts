@@ -1,7 +1,8 @@
-import { mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SUITE } from './suite.ts';
+import { NodeWorkspace } from '../src/tools/nodeWorkspace.ts';
 import { runTask, summarize, type TaskOutcome } from './harness.ts';
 import { BASELINES, DEFAULT_VARIANT, type Variant } from './variants.ts';
 
@@ -91,7 +92,7 @@ async function main() {
   const providerName = flag('provider', base.provider);
   const repeat = Number(flag('repeat', '1'));
   const failUnder = Number(flag('fail-under', '0'));
-  const workspace = resolve(HERE, '..', 'workspace-eval');
+  const workspace = new NodeWorkspace(resolve(HERE, '..', 'workspace-eval'));
 
   const variant: Variant = {
     ...DEFAULT_VARIANT,
@@ -120,7 +121,7 @@ async function main() {
     'utf8',
   );
 
-  await rm(workspace, { recursive: true, force: true });
+  await workspace.destroy();
 
   const rate = summarize(outcomes).successRate;
   if (rate < failUnder) {

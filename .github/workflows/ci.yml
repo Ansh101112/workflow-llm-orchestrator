@@ -5,6 +5,17 @@ on:
     branches: [main]
   pull_request:
 
+# Needed by the deploy job below. `pages: write` also lets configure-pages turn
+# Pages on the first time this runs, so the repository needs no manual setup.
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -27,8 +38,8 @@ jobs:
         run: npm run eval -- --variant reference --fail-under 1.0
 
       # The other baselines are allowed to score badly -- scoring badly is their
-      # job. What is being checked is that each one still runs to completion, so
-      # the leaderboard on the site cannot fill up with crashes.
+      # job. What is checked here is that each one still runs to completion, so
+      # the leaderboard on the site cannot quietly fill up with crashes.
       - name: Eval suite -- every other baseline runs to completion
         run: |
           for v in no-verifier structural-only no-replan single-step serial; do
@@ -37,12 +48,48 @@ jobs:
             echo "::endgroup::"
           done
 
-      # The site is served by Vercel's Node builder, which compiles the API
-      # entrypoints with esbuild. Bundling them here catches an import the
-      # deployment could not resolve, before it becomes a broken production page
-      # rather than a failed build.
-      - name: Web API bundles
+      # The site is the engine compiled for a browser. If a node: import ever
+      # reaches the browser entry point this fails here, rather than shipping a
+      # page that throws on load.
+      - name: Browser bundle builds
+        run: npm run build
+
+      - name: Bundle is free of node built-ins
         run: |
-          npx --yes esbuild@0.24.0 api/meta.ts api/harness.ts api/run.ts \
-            --bundle --platform=node --format=esm --target=node22 \
-            --outdir=/tmp/api-bundle-check
+          if grep -qE '(require\(|from ?")node:' public/engine.js; then
+            echo "engine.js reached for a node built-in -- it cannot run in a browser"
+            grep -oE '(require\(|from ?")node:[a-z/]+' public/engine.js | sort -u
+            exit 1
+          fi
+          echo "clean: $(wc -c < public/engine.js) bytes"
+
+  deploy:
+    # Only a green build gets published. The site reports eval numbers, so
+    # shipping one whose evals did not pass would be publishing a lie.
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: npm install
+      - run: npm run build
+
+      - name: Configure Pages
+        # enablement: true switches Pages on via the API if it is off, so this
+        # works on a repository nobody has touched the settings of.
+        uses: actions/configure-pages@v5
+        with:
+          enablement: true
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+
+      - id: deployment
+        uses: actions/deploy-pages@v4

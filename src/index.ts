@@ -12,6 +12,10 @@ import { Tracer } from './observability/trace.ts';
 export * from './types.ts';
 export { ToolRegistry } from './registry/toolRegistry.ts';
 export { builtinTools, evalExpression, getPath } from './tools/builtins.ts';
+export {
+  MemoryWorkspace, safePath, safeDir,
+  type Workspace, type WorkspaceFile,
+} from './tools/workspace.ts';
 export { MockProvider } from './llm/mock.ts';
 export { OpenRouterProvider } from './llm/openrouter.ts';
 export { validatePlan } from './planner/schema.ts';
