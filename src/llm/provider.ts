@@ -1,9 +1,7 @@
 import type { LLMMessage, LLMOptions, LLMProvider, LLMResponse } from '../types.ts';
 
-/**
- * Wraps any provider with retry + usage accounting, so the orchestrator never
- * has to care which backend it is talking to.
- */
+// Wraps any provider and adds retries + token counting.
+// Means the rest of the code never has to care which model it's talking to.
 export class InstrumentedProvider implements LLMProvider {
   readonly name: string;
   promptTokens = 0;
@@ -47,13 +45,14 @@ export class InstrumentedProvider implements LLMProvider {
   }
 }
 
-/**
- * Extracts the first balanced JSON object from a model response.
- *
- * Models fence JSON, prefix it with prose, or emit trailing commentary even
- * under a "JSON only" instruction. Brace-matching (string- and escape-aware)
- * is more reliable than a regex and much more reliable than trusting the model.
- */
+// Pulls the first complete JSON object out of a model reply.
+//
+// Needed because models wrap JSON in ```json fences, add "Sure, here you go!"
+// in front, or tack a sentence on the end -- even when the prompt says
+// "JSON only".
+//
+// We count braces rather than use a regex, and we skip over anything inside a
+// string. Otherwise a } inside a text value would end the object too early.
 export function extractJSON(text: string): unknown {
   const start = text.indexOf('{');
   if (start === -1) throw new SyntaxError('no JSON object found in response');

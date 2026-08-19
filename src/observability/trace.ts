@@ -1,12 +1,10 @@
 import type { RunResult, TraceEvent } from '../types.ts';
 
-/**
- * Trace collection and rendering.
- *
- * An agentic run that only reports "success: false" is undebuggable. Every
- * phase transition, tool call, retry and verdict lands here with a timestamp,
- * so a failed run can be read back as a story rather than guessed at.
- */
+// Collects the run log and formats it for printing.
+//
+// A run that only tells you "success: false" is impossible to debug. So every
+// stage change, tool call, retry and verdict gets recorded here with a
+// timestamp, and you can read back exactly what happened and in what order.
 export class Tracer {
   private events: TraceEvent[] = [];
   private readonly t0 = performance.now();

@@ -3,21 +3,19 @@ import type { ToolRegistry } from '../registry/toolRegistry.ts';
 import { extractJSON } from '../llm/provider.ts';
 import { validatePlan } from '../planner/schema.ts';
 
-/**
- * Repairs a plan after execution or verification says it did not work.
- *
- * Three things make this different from "just call the planner again":
- *
- *  1. **Evidence.** The failed step, the actual error text, and the verifier's
- *     stated reason all go into the prompt. Without the specific reason a model
- *     tends to re-emit the same plan with cosmetic edits.
- *  2. **Completed work is preserved.** Steps that already succeeded keep their
- *     ids and their outputs; the executor is handed the existing state and
- *     skips them. Replanning re-runs the broken suffix, not the whole workflow.
- *  3. **A bounded budget with a distinct outcome.** After `maxReplans` the run
- *     terminates as an honest failure carrying the last diagnosis, rather than
- *     looping until it runs out of tokens.
- */
+// Fixes a plan after something failed.
+//
+// This is NOT just "call the planner again". Three differences:
+//
+// 1. We send the evidence. The step that broke, the actual error text, and
+//    what the verifier said. If you only tell a model "that didn't work" it
+//    usually sends back the same plan with tiny cosmetic changes.
+//
+// 2. We keep the work that succeeded. Those steps keep their ids and outputs,
+//    and the executor skips them. We only re-run the broken part.
+//
+// 3. There's a hard limit. After maxReplans we stop and report failure with
+//    the last diagnosis, instead of looping until the tokens run out.
 
 const SYSTEM = `<<REPLANNER>>
 A workflow plan you produced did not work. You are given the goal, the plan, and
@@ -98,8 +96,9 @@ export class Replanner {
       return { errors: validated.errors, diagnosis };
     }
 
-    // A "repair" that reproduces the broken plan byte for byte is not a repair;
-    // accepting it would spend the whole replan budget on identical attempts.
+    // If the "fixed" plan is identical to the broken one, it isn't a fix.
+    // Accepting it would burn the whole replan budget re-running the same
+    // failing steps, so reject it now.
     if (canonical(validated.plan) === canonical(plan)) {
       return { errors: ['replanner returned an unchanged plan'], diagnosis };
     }

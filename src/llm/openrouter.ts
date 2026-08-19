@@ -1,10 +1,10 @@
 import type { LLMMessage, LLMOptions, LLMProvider, LLMResponse } from '../types.ts';
 
-/**
- * OpenRouter backend -- one HTTP surface in front of many model vendors, which
- * makes it easy to run the same eval suite across models and compare planning
- * quality rather than prompt-tuning against a single vendor.
- */
+// The real model backend, through OpenRouter.
+//
+// OpenRouter gives one API for lots of different models, so I can run the same
+// eval suite against several of them by changing one env var, instead of
+// tuning everything around a single vendor.
 export class OpenRouterProvider implements LLMProvider {
   readonly name: string;
 
@@ -36,8 +36,9 @@ export class OpenRouterProvider implements LLMProvider {
       body: JSON.stringify({
         model: this.model,
         messages,
-        // Planning is a structured task: temperature 0 by default so a failed
-        // run is reproducible instead of "try again and hope".
+        // temperature 0 by default. Planning isn't creative writing, and if a
+        // run fails I want to be able to reproduce it instead of just retrying
+        // and hoping for a different result.
         temperature: opts.temperature ?? 0,
         max_tokens: opts.maxTokens ?? 2048,
         ...(opts.json ? { response_format: { type: 'json_object' } } : {}),

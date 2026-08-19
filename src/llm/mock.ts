@@ -1,30 +1,27 @@
 import type { LLMMessage, LLMOptions, LLMProvider, LLMResponse } from '../types.ts';
 
-/**
- * A deterministic, offline stand-in for a model.
- *
- * This is a **fixture, not a model**. It exists so the orchestration engine --
- * plan validation, DAG execution, dependency resolution, verification, the
- * replan loop -- can be tested and benchmarked in CI with zero network, zero
- * cost and zero run-to-run variance. Planning *quality* is a property of the
- * real model and is measured separately by pointing the same harness at
- * OpenRouter (see `evals/run.ts --provider openrouter`).
- *
- * It answers three prompt kinds, keyed off markers the prompt builders emit:
- *   <<PLANNER>>    -> a plan DAG
- *   <<VERIFIER>>   -> a verdict
- *   <<REPLANNER>>  -> a repaired plan
- * plus free-form generation for the `llm_generate` tool.
- */
+// A fake model that works offline and always gives the same answer.
+//
+// This is NOT a model, it's a test fixture. It exists so I can test the engine
+// itself -- plan validation, the DAG executor, dependency resolution, the
+// verifier, the replan loop -- with no API key, no cost, and the same result
+// every single run. That's what makes CI possible.
+//
+// How good the PLANNING is depends on the real model, and that's measured
+// separately: evals/run.ts --provider openrouter.
+//
+// It looks for a marker in the prompt to decide what kind of reply to give:
+//   <<PLANNER>>    -> a plan
+//   <<VERIFIER>>   -> a pass/fail verdict
+//   <<REPLANNER>>  -> a fixed plan
+// Anything else is treated as a normal generate request (the llm_generate tool).
 export interface MockScript {
-  /** Exact-goal -> plan JSON. Takes precedence over the heuristics. */
+  // Hardcoded plans for specific goals. Used instead of the keyword rules below.
   plans?: Record<string, unknown>;
-  /**
-   * Goals listed here get a deliberately broken plan on the first attempt, so
-   * the replan path is exercised end to end rather than assumed to work.
-   */
+  // Goals in this list get a deliberately BROKEN plan the first time.
+  // That's how the replan path gets tested for real instead of assumed to work.
   breakFirstAttempt?: string[];
-  /** Canned answers for `llm_generate`, keyed by substring of the prompt. */
+  // Canned replies for llm_generate, matched by substring of the prompt.
   generations?: Record<string, string>;
 }
 
@@ -76,7 +73,9 @@ export class MockProvider implements LLMProvider {
     return JSON.stringify(this.derivePlan(goal, shouldBreak));
   }
 
-  /** Keyword routing. Crude on purpose -- a real model does this properly. */
+  // Picks a plan by looking for keywords in the goal.
+  // Very crude on purpose -- a real model handles this properly. All this
+  // needs to do is produce valid plans so the engine has something to run.
   private derivePlan(goal: string, broken: boolean) {
     const g = goal.toLowerCase();
     const steps: unknown[] = [];
@@ -87,8 +86,9 @@ export class MockProvider implements LLMProvider {
     const file = num(/([\w.-]+\.(?:txt|csv|json|md))/);
 
     if (broken) {
-      // A plausible-looking but wrong tool choice: exactly the failure mode
-      // verification exists to catch.
+      // Picks a tool that looks reasonable but can't answer the goal.
+      // This runs fine and returns something, so only the verifier can catch
+      // it -- which is exactly the case we want to test.
       return {
         goal,
         steps: [

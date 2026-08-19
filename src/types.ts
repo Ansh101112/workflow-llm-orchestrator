@@ -1,21 +1,19 @@
-/**
- * Core contracts for the orchestrator.
- *
- * The design rule everywhere below: the LLM proposes, the runtime disposes.
- * A model emits a *plan* (data), never an action. Every plan crosses a
- * validation boundary before anything executes, and every execution result
- * crosses a verification boundary before it is believed.
- */
+// All the shared types live here so every other file imports from one place.
+//
+// Main idea to keep in mind while reading the rest of the code:
+// the LLM only ever returns DATA (a plan). It never runs anything itself.
+// The runtime is what decides if that data is valid and what actually executes.
 
-/** A tool the planner is allowed to reference. */
+// A tool the planner is allowed to use
 export interface ToolSpec {
   name: string;
   description: string;
-  /** JSON-Schema-ish shape, embedded verbatim into the planner prompt. */
+  // Parameter shapes. This gets printed into the planner prompt as-is.
   parameters: Record<string, ParamSpec>;
-  /** Marks tools with side effects: never retried blindly, never speculated on. */
+  // true = this tool changes something (writes a file, calls an API).
+  // We never retry these automatically.
   mutating?: boolean;
-  /** Rough cost hint the planner is told about, so it prefers cheap tools. */
+  // Told to the planner so it picks cheap tools when it can
   costHint?: 'free' | 'cheap' | 'expensive';
   run: (args: Record<string, unknown>, ctx: ToolContext) => Promise<unknown>;
 }
@@ -26,33 +24,33 @@ export interface ParamSpec {
   required?: boolean;
 }
 
+// Passed to every tool when it runs
 export interface ToolContext {
   llm: LLMProvider;
   signal?: AbortSignal;
   log: (msg: string, data?: unknown) => void;
 }
 
-/** One node of the plan DAG. */
+// One node in the plan
 export interface PlanStep {
   id: string;
   tool: string;
-  /** Argument values. Strings may contain `{{stepId.path.to.value}}` refs. */
+  // Values for the tool. Strings can contain {{stepId}} to pull in an
+  // earlier step's output.
   args: Record<string, unknown>;
-  /** Step ids this one consumes. Derived refs are merged in during validation. */
+  // Which steps must finish first. We also auto-detect these from {{refs}}.
   dependsOn: string[];
-  /** Why the planner chose this step. Surfaced in traces; not executed. */
+  // Why the planner picked this step. Only shown in logs, never executed.
   rationale?: string;
-  /**
-   * A natural-language postcondition. The verifier checks the step output
-   * against this. Omit to accept any non-error output.
-   */
+  // What a correct output looks like, in plain English.
+  // The verifier checks the real output against this.
   expects?: string;
 }
 
 export interface Plan {
   goal: string;
   steps: PlanStep[];
-  /** Step id whose output is the answer. */
+  // Which step's output is the final answer
   finalStep: string;
 }
 
@@ -69,13 +67,16 @@ export interface StepResult {
   verdict?: Verdict;
 }
 
+// The verifier's answer about one output
 export interface Verdict {
   passed: boolean;
   reason: string;
-  /** 0..1. Low confidence on a pass still triggers a re-check at goal level. */
+  // 0 to 1. We keep this instead of just true/false because a "pass" the
+  // verifier isn't sure about should still get a second look later.
   confidence: number;
 }
 
+// Everything about one full run
 export interface RunResult {
   goal: string;
   success: boolean;
@@ -95,6 +96,7 @@ export interface Usage {
   calls: number;
 }
 
+// One line in the run log
 export interface TraceEvent {
   t: number;
   phase: 'plan' | 'validate' | 'execute' | 'verify' | 'replan' | 'finish';
@@ -103,7 +105,7 @@ export interface TraceEvent {
   data?: unknown;
 }
 
-/* ---------------------------------------------------------------- LLM layer */
+// ---------- LLM side ----------
 
 export interface LLMMessage {
   role: 'system' | 'user' | 'assistant';
@@ -116,6 +118,8 @@ export interface LLMResponse {
   completionTokens: number;
 }
 
+// Implement these two things and you can plug in any model.
+// See llm/mock.ts and llm/openrouter.ts.
 export interface LLMProvider {
   readonly name: string;
   complete(messages: LLMMessage[], opts?: LLMOptions): Promise<LLMResponse>;
@@ -124,25 +128,25 @@ export interface LLMProvider {
 export interface LLMOptions {
   temperature?: number;
   maxTokens?: number;
-  /** Hint that the response must be a single JSON object. */
+  // Tells the provider we want a single JSON object back
   json?: boolean;
   signal?: AbortSignal;
 }
 
-/* ------------------------------------------------------------ orchestration */
+// ---------- orchestrator settings ----------
 
 export interface OrchestratorConfig {
-  /** Hard ceiling on replan cycles. Prevents the classic infinite repair loop. */
+  // Max repair cycles. Stops the "keep replanning forever" loop.
   maxReplans?: number;
-  /** Per-step retry budget for transient (non-semantic) failures. */
+  // Retries per step, only for temporary failures like timeouts
   maxStepRetries?: number;
-  /** Max steps a single plan may contain. Rejects runaway plans at validation. */
+  // Max steps allowed in one plan. Rejects runaway plans early.
   maxSteps?: number;
-  /** Per-step wall-clock timeout in ms. */
+  // Timeout per step, in ms
   stepTimeoutMs?: number;
-  /** Verify each step against its `expects`, not just the final answer. */
+  // Check every step against its `expects`, not just the final answer
   verifySteps?: boolean;
-  /** Run independent steps concurrently. */
+  // How many independent steps can run at once
   concurrency?: number;
   onEvent?: (e: TraceEvent) => void;
 }

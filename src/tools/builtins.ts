@@ -2,23 +2,23 @@ import { readFile, writeFile, mkdir, readdir } from 'node:fs/promises';
 import { resolve, relative, dirname, isAbsolute } from 'node:path';
 import type { ToolSpec } from '../types.ts';
 
-/**
- * The built-in tool surface.
- *
- * Two properties matter more than breadth here:
- *  - **No `eval`.** `calculator` runs a shunting-yard parser, not the JS engine.
- *    A planner-authored string is untrusted input; handing it to `eval` turns a
- *    hallucination into arbitrary code execution.
- *  - **Filesystem tools are sandboxed** to an explicit workspace root, with
- *    traversal (`../`) rejected rather than normalised away.
- */
+// The tools that ship with the project.
+//
+// Two safety rules matter more here than having lots of tools:
+//
+// 1. No eval(). The calculator parses the expression itself. The expression
+//    string comes from an LLM, so it's untrusted input -- passing it to eval()
+//    would turn a bad model output into running arbitrary code.
+//
+// 2. File tools can only touch one folder (the workspace). Paths with ../ are
+//    rejected outright rather than cleaned up and allowed through.
 
 export interface BuiltinOptions {
-  /** Root every file tool is confined to. */
+  // The only folder file tools are allowed inside
   workspace: string;
-  /** URL -> canned response body, so evals run offline and deterministically. */
+  // Fake HTTP responses (url -> body) so tests and evals run offline
   httpFixtures?: Record<string, string>;
-  /** Set false to forbid real network egress entirely. */
+  // false = block real network calls completely
   allowNetwork?: boolean;
 }
 
@@ -213,15 +213,21 @@ function splitIndexes(seg: string): string[] {
   return parts;
 }
 
-/**
- * Shunting-yard arithmetic evaluator. Deliberately not `eval`: the expression
- * originates from a language model, i.e. from untrusted input.
- */
+// Evaluates a maths expression like "17 / 100 * 4820" without using eval().
+//
+// Uses the shunting-yard algorithm: first convert the expression to postfix
+// (reverse Polish) order, then walk that with a stack. This is the standard
+// way to handle operator precedence and brackets.
+//
+// Doing it by hand instead of eval() matters, because the expression string
+// was written by an LLM and we do not trust it.
 export function evalExpression(expr: string): number {
-  // Scan with a sticky regex rather than String.match: match() silently drops
-  // anything it does not recognise, so "process.exit(1)" would tokenise to
-  // ["(", "1", ")"] and quietly evaluate to 1. Unknown input must be an error,
-  // not a number.
+  // Step 1: split into tokens.
+  //
+  // Using a sticky regex (the /y flag) instead of String.match, because match()
+  // silently SKIPS anything it doesn't recognise. That was an actual bug here:
+  // "process.exit(1)" tokenised to ["(", "1", ")"] and quietly returned 1.
+  // With /y we walk position by position, so anything unexpected throws.
   const scanner = /\d+\.?\d*|[-+*/%^()]|\s+/y;
   const tokens: string[] = [];
   let pos = 0;
@@ -234,10 +240,12 @@ export function evalExpression(expr: string): number {
   }
   if (!tokens.length) throw new Error(`cannot parse expression: ${expr}`);
 
-  // Unary minus is its own operator ('u-'), not "0 - x". Rewriting it as a
-  // binary subtraction binds it at additive precedence, so "3 * -2" parses as
-  // "(3 * 0) - 2" = -2 instead of -6. Precedence sits above the binary
-  // operators but below '^', which is what gives -2^2 = -(2^2) = -4.
+  // Step 2: precedence table. Bigger number = binds tighter.
+  //
+  // Negative numbers get their own operator 'u-' (u = unary) instead of being
+  // rewritten as "0 - x". I tried the 0-minus trick first and it was wrong:
+  // "3 * -2" became "(3 * 0) - 2" = -2 instead of -6.
+  // 'u-' sits above * and / but below ^, which is what makes -2^2 = -4.
   const prec: Record<string, number> = {
     '+': 1, '-': 1, '*': 2, '/': 2, '%': 2, 'u-': 3, 'u+': 3, '^': 4,
   };
@@ -263,7 +271,8 @@ export function evalExpression(expr: string): number {
       ops.pop();
       prevWasValue = true;
     } else if (t in prec) {
-      // A '+'/'-' in operand position is unary: "-5", "3 * -2", "(-4 + 1)".
+      // If we were expecting a number and got + or -, it's a sign, not an
+      // operation. Covers "-5", "3 * -2" and "(-4 + 1)".
       const op = !prevWasValue && (t === '-' || t === '+') ? `u${t}` : t;
       while (ops.length) {
         const top = ops[ops.length - 1];

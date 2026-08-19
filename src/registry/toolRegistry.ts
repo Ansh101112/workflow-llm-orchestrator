@@ -1,15 +1,14 @@
 import type { ParamSpec, ToolSpec } from '../types.ts';
 
-/**
- * The registry is the orchestrator's capability boundary. Two jobs:
- *
- *  1. Render the tool surface into the planner prompt. What the model can see
- *     is exactly what it can call -- no hidden capabilities, no implicit ones.
- *  2. Type- and shape-check every argument before a tool ever runs. Planners
- *     hallucinate parameter names and pass strings where numbers belong; that
- *     should be a validation error with a repairable message, not a runtime
- *     exception halfway through a side-effecting call.
- */
+// The list of everything the orchestrator is allowed to do. Two jobs:
+//
+// 1. Print the tool list into the planner prompt. What the model can see is
+//    exactly what it can call -- there are no hidden tools.
+//
+// 2. Check every argument BEFORE the tool runs. Models regularly guess wrong
+//    parameter names or pass a string where a number belongs. We want that to
+//    be a validation error we can send back for a fix, not a crash halfway
+//    through something that already wrote a file.
 export class ToolRegistry {
   private tools = new Map<string, ToolSpec>();
 
@@ -38,8 +37,9 @@ export class ToolRegistry {
     return [...this.tools.values()];
   }
 
-  /** Compact catalogue for the planner prompt. Terse on purpose: this text is
-   *  resent on every planning call, so verbosity here is a recurring cost. */
+  // Builds the tool list for the planner prompt.
+  // Kept short on purpose: this text is sent again on every single planning
+  // call, so extra words here cost tokens every time.
   describe(): string {
     return this.list()
       .map((t) => {
@@ -56,7 +56,7 @@ export class ToolRegistry {
       .join('\n');
   }
 
-  /** Returns a list of human-readable problems; empty means the call is legal. */
+  // Returns a list of problems in plain English. Empty list = args are fine.
   validateArgs(toolName: string, args: Record<string, unknown>): string[] {
     const tool = this.get(toolName);
     if (!tool) return [`unknown tool "${toolName}"; available: ${this.names().join(', ')}`];

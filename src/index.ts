@@ -19,19 +19,18 @@ export { resolveRefs } from './executor/executor.ts';
 export { Verifier } from './verifier/verifier.ts';
 export { formatRun, formatTrace } from './observability/trace.ts';
 
-/**
- * The closed loop:
- *
- *     goal -> plan -> validate -> execute -> verify -+-> answer
- *               ^                                    |
- *               +-------------- replan --------------+
- *
- * Each arrow is a place a purely-generative agent silently goes wrong, and each
- * one here is a checked boundary instead. `validate` catches malformed plans
- * before any side effect. `verify` catches confident wrong answers, which no
- * exception handler can. `replan` turns a failure into evidence and reuses the
- * work that did succeed rather than starting over.
- */
+// This is the main class that ties everything together.
+//
+// The loop:
+//
+//   goal -> plan -> validate -> execute -> verify -+-> answer
+//             ^                                    |
+//             +-------------- replan --------------+
+//
+// Why each stage exists:
+//   validate  catches a broken plan before we run anything
+//   verify    catches an answer that ran fine but is actually wrong
+//   replan    fixes what failed, and keeps the steps that already worked
 export class Orchestrator {
   private readonly llm: InstrumentedProvider;
   private readonly planner: Planner;
@@ -64,7 +63,7 @@ export class Orchestrator {
   async run(goal: string): Promise<RunResult> {
     const tracer = new Tracer(this.config.onEvent);
     const maxReplans = this.config.maxReplans ?? 2;
-    // Rebuild the executor with this run's tracer attached.
+    // Rebuild the executor so it logs into this run's tracer
     const executor = new Executor(this.registry, this.llm, {
       concurrency: this.config.concurrency ?? 4,
       maxStepRetries: this.config.maxStepRetries ?? 2,
@@ -181,14 +180,13 @@ export class Orchestrator {
   }
 }
 
-/**
- * Carries completed work into the repaired plan.
- *
- * A step is reused only if the new plan asks for the *identical* call -- same
- * id, same tool, same arguments. Matching on id alone would silently reuse a
- * stale output for a step the replanner deliberately changed, which is a
- * particularly hard bug to see: the run succeeds with the old answer.
- */
+// After a replan, figure out which finished steps we can keep instead of
+// running again.
+//
+// A step is only reused if the new plan asks for the exact same call:
+// same id, same tool, same args. Checking just the id would be a nasty bug --
+// if the replanner changed a step's args, we'd hand back the OLD output and
+// the run would "succeed" with a stale answer.
 function carryOver(oldPlan: Plan, newPlan: Plan, state: ExecutionState): ExecutionState {
   const oldById = new Map(oldPlan.steps.map((s) => [s.id, s]));
   const results = new Map<string, StepResult>();

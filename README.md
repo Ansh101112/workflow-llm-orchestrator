@@ -1,57 +1,57 @@
 # workflow-llm-orchestrator
 
-A plan → verify → replan runtime for LLM workflows. A goal goes in; a **validated
-DAG** of tool calls comes out, executes with dependency-aware parallelism, gets
-checked against stated expectations, and — when a check fails — is repaired with
-the failure as evidence and the successful work preserved.
+You give it a goal in plain English. It asks an LLM for a **plan**, checks that
+plan is actually valid, runs the steps (in parallel where it can), verifies the
+results, and if something is wrong it fixes the plan and retries — keeping
+whatever already worked.
 
-Zero runtime dependencies. Runs on Node 22.6+ with no build step and no API key.
+No runtime dependencies. Runs on Node 22.6+ with no build step and no API key
+(there's an offline mock model for testing).
 
 ```
                        ┌──────────────────────────────────────┐
    goal ──▶ PLANNER ──▶│ VALIDATE                             │
-              ▲        │  unknown tool? bad args? cycle?      │
-              │        │  dangling ref? too many steps?       │
+              ▲        │  tool that doesn't exist? bad args?  │
+              │        │  loop in the dependencies? too big?  │
               │        └───────────────┬──────────────────────┘
-              │                        │ legal plan only
+              │                        │ only valid plans get through
               │                        ▼
-              │                    EXECUTOR ── dependency-ready scheduling,
-              │                        │        bounded concurrency, retries
-              │                        │        split transient vs semantic
+              │                    EXECUTOR ── runs a step as soon as its
+              │                        │        dependencies are done
               │                        ▼
-              │                    VERIFIER ── structural → type → LLM judge
+              │                    VERIFIER ── cheap checks first, model last
               │                        │
               │              pass ─────┴───── fail
               │               │                │
               │               ▼                │
               │            answer              │
               └──── REPLANNER ◀────────────────┘
-                    evidence in, repaired plan out, bounded budget
+                    gets the actual error, sends back a fixed plan
 ```
 
-## Why a plan DAG instead of a ReAct loop
+The rule the whole design follows: **the LLM only returns data, never actions.**
+It hands back a plan. The runtime decides whether that plan is legal and what
+actually runs.
 
-A step-at-a-time agent decides and acts in the same breath. That has three
-consequences this design avoids:
+## Why plan first instead of step-by-step
 
-| | ReAct-style loop | Plan-then-execute (this) |
+The common way to build an agent is a ReAct loop — think, act, look at the
+result, repeat. That works, but it has three problems this design avoids:
+
+| | ReAct loop | Plan first (this) |
 |---|---|---|
-| When can you inspect the workflow? | never — it only exists as history | before any side effect runs |
-| Independent work | serial by construction | runs concurrently |
-| Failure blast radius | poisons one long transcript | localised to a node |
-| Recovery | re-prompt and hope | targeted repair, completed steps kept |
+| Can you see the workflow before it runs? | No, it only exists as chat history | Yes, the whole plan is checked first |
+| Steps that don't depend on each other | Run one after another | Run at the same time |
+| When a step fails | One long broken conversation | Only that step is affected |
+| Fixing it | Re-prompt and hope | Fix the specific step, keep the rest |
 
-The core rule: **the model proposes, the runtime disposes.** The LLM only ever
-emits data. Every plan crosses a validator before execution and every result
-crosses a verifier before it is believed.
-
-## Run it
+## Try it
 
 ```bash
 node src/cli.ts --trace "Sum the numbers in data.csv and write the total to out.txt"
 ```
 
-Real output:
+Actual output:
 
 ```
      0ms   [plan    ] planning: Sum the numbers in data.csv and write the total to out.txt
@@ -71,19 +71,21 @@ steps:
   [ok  ] s3   write_file           1ms  wrote 2 bytes to out.txt
 ```
 
-With a real model instead of the offline fixture:
+With a real model instead of the built-in fake one:
 
 ```bash
-cp .env.example .env      # set OPENROUTER_API_KEY
+cp .env.example .env      # put your OPENROUTER_API_KEY in it
 node src/cli.ts --provider openrouter --trace "<your goal>"
 ```
 
-## The replan loop, actually running
+## The interesting case: a step that succeeds but is wrong
 
-The interesting case is the one where a step *succeeds* but answers the wrong
-question — no exception is thrown, so nothing but verification can catch it.
-This trace is real output from the suite's `replan-recovery` task, where the
-planner is forced to pick a plausible-but-wrong tool on its first attempt:
+This is the failure the verifier exists for. The step runs fine, throws no
+error, returns something — and it's the wrong answer. Nothing except an actual
+check can catch that.
+
+Real output from the `replan-recovery` test, where the planner is forced to pick
+a wrong-but-plausible tool on its first try:
 
 ```
      2ms   [execute ] -> s1 string_transform
@@ -98,24 +100,26 @@ planner is forced to pick a plausible-but-wrong tool on its first attempt:
 answer: 11.5 | replans: 1 | success: true
 ```
 
-## Evals
+## Tests and evals
 
 ```bash
-npm run eval                                  # deterministic, offline
-npm run eval -- --provider openrouter --repeat 5   # real model, with variance
+npm test                                            # 18 tests
+npm run eval                                        # offline, same result every time
+npm run eval -- --provider openrouter --repeat 5    # real model, run 5x for variance
 ```
 
-The two modes measure different things, and conflating them is the usual flaw in
-agent benchmarks:
+The two eval modes measure different things, and mixing them up is the usual
+mistake in agent benchmarks:
 
-- **mock** — a scripted fixture, not a model. Measures *the engine*: dependency
-  resolution, verification catching a wrong-tool plan, replan recovery, budget
-  enforcement. Zero cost, zero variance, runs in CI on every push.
-- **openrouter** — measures *the model*: first-attempt plan validity, step
-  efficiency, replan rate, token cost. Use `--repeat` — a single agentic run is
-  not a measurement.
+- **mock** — a scripted fake model, not a real one. Tests the *engine*:
+  dependency resolution, the verifier catching a wrong plan, replanning
+  recovering, the budget being respected. Free, offline, identical every run,
+  so CI can gate on it.
+- **openrouter** — tests the *model*: how often its first plan is valid, how
+  many steps it uses, how often it needs a replan, token cost. Use `--repeat`,
+  because one agent run tells you almost nothing.
 
-Current engine suite (5 tasks, mock provider, committed CI gate at 100%):
+Current engine suite (CI fails if this drops below 100%):
 
 ```
 task                     result steps replans caught   ms   tok(in/out)  calls
@@ -130,66 +134,62 @@ plan validity      : 5/5              verifier hits : 1
 mean steps/task    : 2.00             llm calls/task: 3.8
 ```
 
-## What the runtime actually enforces
+## Things it handles (each one has a test)
 
-Each of these is a failure mode observed from real planners, and each has a test:
+These are all real failure modes I hit while building it:
 
-- **Hallucinated tools and arguments** — rejected at validation with a message
-  naming what *is* legal, then fed back for repair (bounded at 2 retries).
-- **Cycles and dangling references** — the plan must be a DAG over declared step
-  ids; `{{stepId}}` references are parsed out of arguments and merged into
-  `dependsOn`, so a planner that forgets to declare a dependency still gets the
-  right execution order.
-- **Type-preserving data flow** — `{{s2}}` alone yields the referenced value with
-  its type intact; interpolated into text it stringifies. A number stays a
-  number instead of silently becoming `"42"`.
-- **Transient vs semantic failure** — timeouts and 5xx are retried with backoff;
-  bad arguments are not, because the same wrong call produces the same wrong
-  result. That case belongs to the replanner.
-- **Mutating tools are never retried** — retrying a side effect is how you write
-  the same file twice.
-- **Unchanged "repairs" are rejected** — a replan that re-emits the previous plan
-  byte-for-byte is refused, so the budget is not spent on identical attempts.
-- **Stale-output reuse is prevented** — a completed step is carried into the
-  repaired plan only if id, tool *and* arguments all match. Matching on id alone
-  silently answers with a stale value, and the run reports success.
-- **No `eval`** — planner-authored arithmetic goes through a shunting-yard
-  parser. `process.exit(1)` is a parse error, not a number.
-- **Sandboxed filesystem** — traversal is rejected, not normalised away.
+- **Made-up tools and arguments** — rejected before running, with an error that
+  says what the valid options are, then sent back to the model to fix.
+- **Loops and missing steps** — the plan has to be a proper DAG. If args contain
+  `{{s1}}`, that dependency gets added automatically even when the model forgot
+  to declare it.
+- **Types surviving between steps** — `{{s2}}` on its own gives back the real
+  value, so a number stays a number instead of turning into `"42"`.
+- **Temporary vs real failures** — timeouts get retried, bad arguments don't.
+  Retrying the same bad call just gets the same bad result.
+- **Never retrying a write** — tools marked `mutating` get zero retries, or you
+  write the same file twice.
+- **Fake fixes** — if the replanner returns the same plan again, it's rejected
+  instead of eating the retry budget.
+- **Stale outputs** — a finished step is only reused if id, tool AND args all
+  match. Matching on id alone means the run "succeeds" with an old answer,
+  which is the worst kind of bug because it looks fine.
+- **No `eval()`** — the calculator parses maths itself. `process.exit(1)` is a
+  parse error, not a number. (It genuinely returned `1` before I fixed it.)
+- **Sandboxed files** — `../` is rejected, not cleaned up and allowed.
 
-## Layout
+## Files
 
 ```
 src/
-  planner/     prompt, JSON rescue, plan schema + DAG validation
-  executor/    dependency-ready scheduler, retry policy, {{ref}} resolution
-  verifier/    structural → type → LLM-judge cascade
-  replanner/   evidence-carrying repair with completed-work reuse
-  registry/    tool catalogue, prompt rendering, argument type-checking
-  tools/       calculator, aggregate, json_extract, http_get, file I/O, llm_generate
-  llm/         provider interface, OpenRouter, deterministic mock fixture
-  observability/  structured trace + run formatting
-evals/         task suite + metrics harness
-tests/         18 unit + end-to-end tests (node --test, no framework)
-docs/ARCHITECTURE.md
+  planner/     builds the prompt, parses the JSON, validates the plan
+  executor/    runs the DAG, retries, resolves {{step}} references
+  verifier/    structural -> type -> LLM judge
+  replanner/   fixes a plan using the actual error
+  registry/    the tool list + argument checking
+  tools/       calculator, aggregate, json_extract, http_get, files, llm_generate
+  llm/         provider interface, OpenRouter, offline mock
+  observability/  the run log
+evals/         eval tasks + metrics
+tests/         18 tests, plain node --test, no framework
+docs/ARCHITECTURE.md    how each stage works and why
+docs/RELATED_WORK.md    the papers this is based on
 ```
 
-## Known limitations
+## What it doesn't do
 
-Stated so the scope is honest:
+- **No way to say "I can't do this."** If no tool fits, the planner falls back
+  to just asking the model. Detecting a capability gap isn't built yet.
+- The LLM judge is a single call with no self-consistency sampling, so it
+  carries the usual judge biases.
+- Nothing is saved to disk, so a crashed run can't be resumed.
+- No streaming, and no human approval step before a tool writes something.
+- Arguments are checked against a simple type spec, not full JSON Schema.
 
-- No refusal path. If no tool fits the goal, the planner falls back to
-  `llm_generate` rather than declining. Capability-gap detection is not built.
-- The LLM judge is a single call with no self-consistency sampling; it inherits
-  the usual judge biases.
-- No persistence — a run lives in memory, so there is no resume after a crash.
-- No streaming and no human-in-the-loop approval gate before mutating steps.
-- Tool arguments are checked against a shallow type spec, not full JSON Schema.
+## Papers
 
-## References
-
-Full mapping from each paper to the code that implements or deliberately departs
-from it is in [`docs/RELATED_WORK.md`](docs/RELATED_WORK.md).
+How each of these maps onto the code (including the ones I deliberately didn't
+follow) is in [`docs/RELATED_WORK.md`](docs/RELATED_WORK.md).
 
 **Acting and planning**
 - Yao et al., *ReAct: Synergizing Reasoning and Acting in Language Models*, ICLR 2023 — arXiv:2210.03629
@@ -204,22 +204,22 @@ from it is in [`docs/RELATED_WORK.md`](docs/RELATED_WORK.md).
 - Schick et al., *Toolformer*, NeurIPS 2023 — arXiv:2302.04761
 - Qin et al., *ToolLLM: Mastering 16000+ Real-world APIs*, ICLR 2024 — arXiv:2307.16789
 
-**Verification and repair**
+**Verifying and fixing**
 - Shinn et al., *Reflexion: Language Agents with Verbal Reinforcement Learning*, NeurIPS 2023 — arXiv:2303.11366
 - Madaan et al., *Self-Refine: Iterative Refinement with Self-Feedback*, NeurIPS 2023 — arXiv:2303.17651
 - Huang et al., *Large Language Models Cannot Self-Correct Reasoning Yet*, ICLR 2024 — arXiv:2310.01798
 - Zheng et al., *Judging LLM-as-a-Judge*, NeurIPS 2023 D&B — arXiv:2306.05685
 
-**Search over plans (considered, not adopted — see RELATED_WORK §4)**
+**Searching over plans (looked at, didn't use — see RELATED_WORK §4)**
 - Yao et al., *Tree of Thoughts*, NeurIPS 2023 — arXiv:2305.10601
 - Zhou et al., *Language Agent Tree Search*, ICML 2024 — arXiv:2310.04406
 
-**Evaluation**
+**Evaluating agents**
 - Liu et al., *AgentBench*, ICLR 2024 — arXiv:2308.03688
 - Mialon et al., *GAIA*, ICLR 2024 — arXiv:2311.12983
 - Yao et al., *τ-bench*, 2024 — arXiv:2406.12045
 
-**Execution-boundary safety**
+**Safety**
 - Liu et al., *Prompt Injection Attacks against LLM-integrated Applications*, 2023 — arXiv:2306.05499
 
 ## License

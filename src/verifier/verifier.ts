@@ -1,25 +1,22 @@
 import type { LLMProvider, Plan, StepResult, Verdict } from '../types.ts';
 
-/**
- * Verification: deciding whether a result is actually *right*, not merely
- * whether the call returned without throwing.
- *
- * The failure mode this exists for is the confident wrong answer -- a step that
- * succeeds mechanically while answering the wrong question. No exception is
- * raised, so an unverified pipeline reports success and returns garbage.
- *
- * Two cheap deterministic layers run before any model is consulted, because
- * most bad outputs are detectable without one and an LLM judge is both the
- * slowest and least reliable check available:
- *
- *   1. structural  -- empty / null / error-shaped output
- *   2. type        -- the expectation names a number and there is no number
- *   3. semantic    -- LLM judge against the stated expectation
- *
- * The judge is asked to justify before it rules, and its confidence is carried
- * through: a low-confidence pass at step level still gets re-examined at goal
- * level rather than being taken at face value.
- */
+// Checks whether an output is actually RIGHT, not just whether the tool ran
+// without throwing.
+//
+// The problem this solves: a step can finish perfectly and still answer the
+// wrong question. Nothing throws, so without this the whole run reports
+// success and hands back garbage.
+//
+// Three checks, cheapest first:
+//   1. structural - is it empty / null / an error message?
+//   2. type       - expects a number but there are no digits anywhere?
+//   3. LLM judge  - ask a model if the output matches what we expected
+//
+// The model check is LAST on purpose. It's the slowest and the least reliable
+// of the three, and the first two catch most bad outputs for free.
+//
+// The judge returns a confidence, not just true/false. A "pass" it wasn't
+// sure about still gets looked at again when we check the final answer.
 
 const SYSTEM = `<<VERIFIER>>
 You are a strict verifier. You are given an expectation and an actual output.
@@ -39,7 +36,8 @@ export class Verifier {
     this.llm = llm;
   }
 
-  /** Deterministic checks. Returns null when nothing conclusive was found. */
+  // The cheap checks. Returns null if it can't tell either way,
+  // which means "keep going, ask the model".
   static structural(output: unknown, expects?: string): Verdict | null {
     if (output === undefined || output === null || output === '') {
       return { passed: false, reason: 'output is empty', confidence: 1 };
@@ -98,8 +96,9 @@ export class Verifier {
         confidence: clamp(Number(parsed.confidence ?? 0.5)),
       };
     } catch {
-      // An unparseable judge is not evidence of failure. Pass, but with low
-      // confidence, so the goal-level check still scrutinises the result.
+      // The judge replied with something we can't parse. That tells us nothing
+      // about the actual output, so don't call it a failure. Pass it, but with
+      // low confidence so the final goal check still looks at it properly.
       return { passed: true, reason: 'verifier response unparseable; not treated as failure', confidence: 0.2 };
     }
   }

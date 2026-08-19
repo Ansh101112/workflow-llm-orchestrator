@@ -5,22 +5,24 @@ import type { ToolRegistry } from '../registry/toolRegistry.ts';
 import { getPath } from '../tools/builtins.ts';
 import { REF_PATTERN } from '../planner/schema.ts';
 
-/**
- * Executes a validated plan DAG.
- *
- * Scheduling is level-free: a step runs the moment all of its dependencies have
- * succeeded, up to a concurrency cap. That matters because the common shape of
- * an LLM workflow is a wide fan-out (fetch five sources) feeding a narrow
- * synthesis, and running that serially wastes most of the wall clock.
- *
- * Failure policy is deliberately split:
- *  - **Transient** failures (timeout, network, rate limit) are retried with
- *    backoff, and never for a tool marked `mutating` -- retrying a side effect
- *    is how you end up writing the same file twice.
- *  - **Semantic** failures (bad args, wrong tool for the job) are not retried
- *    at all. Running the same wrong call again produces the same wrong result;
- *    that case belongs to the replanner.
- */
+// Runs a plan that has already been validated.
+//
+// Scheduling: a step starts as soon as all the steps it depends on have
+// succeeded (up to `concurrency` at once). We don't wait for a whole "level"
+// to finish. A typical workflow fetches 5 things and then combines them --
+// doing those 5 one after another would waste most of the time.
+//
+// Two kinds of failure, handled differently:
+//
+//   temporary  timeout, connection reset, 429, 5xx
+//              -> retry with a growing delay
+//
+//   real       wrong argument, wrong tool for the job
+//              -> don't retry. The same call gives the same wrong result.
+//                 The replanner deals with this one.
+//
+// Tools marked `mutating` are never retried at all, even for a timeout --
+// retrying something that writes a file can write it twice.
 
 export interface ExecutorOptions {
   concurrency?: number;
@@ -67,7 +69,8 @@ export class Executor {
       );
 
       if (!ready.length && !running.size) {
-        // Nothing can proceed: every remaining step is downstream of a failure.
+        // Nothing left can run, because everything remaining is waiting on a
+        // step that failed. Mark them skipped so the log shows the damage.
         for (const step of pending.values()) {
           results.set(step.id, {
             stepId: step.id, tool: step.tool, status: 'skipped',
@@ -81,10 +84,10 @@ export class Executor {
 
       for (const step of ready.slice(0, concurrency - running.size)) {
         pending.delete(step.id);
-        // The de-registration is chained *inside* the tracked promise, so by
-        // the time `Promise.race` wakes the scheduler the slot is already free.
-        // Doing it in a detached `.finally` leaves the loop briefly believing
-        // the worker is still busy and under-fills the concurrency budget.
+        // Note the `.then` that removes the task is chained INSIDE the promise
+        // we track. If we did the removal in a separate `.finally`, the loop
+        // could wake up and still think this slot is busy, so we'd run fewer
+        // steps in parallel than we're allowed to.
         const task: Promise<void> = (async () => {
           const res = await this.runStep(step, outputs);
           results.set(step.id, res);
@@ -155,13 +158,13 @@ export class Executor {
   }
 }
 
-/**
- * Substitutes `{{stepId}}` / `{{stepId.a.b[0]}}` references.
- *
- * A string that is *exactly* one reference yields the referenced value with its
- * type intact, so a number stays a number instead of becoming "42". Anything
- * else is interpolated as text.
- */
+// Replaces {{stepId}} and {{stepId.a.b[0]}} with the actual output.
+//
+// Important detail: if the string is ONLY a reference ("{{s2}}"), we return the
+// real value and keep its type -- a number stays a number. If the reference is
+// inside other text ("total is {{s2}}"), it becomes a string.
+// Without this, every number would silently turn into "42" and downstream
+// steps expecting a number would break.
 export function resolveRefs(value: unknown, outputs: Map<string, unknown>): unknown {
   if (typeof value === 'string') {
     const whole = value.match(/^\s*\{\{\s*([A-Za-z0-9_]+)((?:\.[\w[\]]+)*)\s*\}\}\s*$/);

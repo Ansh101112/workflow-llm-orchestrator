@@ -1,16 +1,18 @@
 import type { Plan, PlanStep } from '../types.ts';
 import type { ToolRegistry } from '../registry/toolRegistry.ts';
 
-/**
- * Plan validation -- the boundary between "the model said something" and
- * "the runtime will do something".
- *
- * Everything checked here is a failure mode observed from real planners:
- * inventing tools, referencing steps that do not exist, referencing steps that
- * run later, producing cycles, wrong argument types, and plans that grow
- * without bound. Each check produces a *repairable message*: the text is fed
- * straight back to the model, so it must say what is wrong and what is legal.
- */
+// Checks a plan the LLM gave us before we run any of it.
+//
+// LLMs get plans wrong in a few predictable ways, so there is one check here
+// for each of them:
+//   - makes up a tool that doesn't exist
+//   - passes an argument with the wrong name or type
+//   - references a step id that isn't in the plan
+//   - creates a loop (step A waits on B, B waits on A)
+//   - returns a huge plan with dozens of steps
+//
+// Error messages here go straight back to the model so it can fix the plan.
+// That's why each one says what is wrong AND what is allowed.
 
 export const REF_PATTERN = /\{\{\s*([A-Za-z0-9_]+)((?:\.[\w[\]]+)*)\s*\}\}/g;
 
@@ -76,7 +78,8 @@ export function validatePlan(
     errors.push(...registry.validateArgs(step.tool, args).map((e) => `${where}: ${e}`));
 
     const declared = Array.isArray(step.dependsOn) ? (step.dependsOn as string[]) : [];
-    // Refs inside args are dependencies whether or not the model declared them.
+    // If args contain {{s1}}, this step needs s1 whether or not the model
+    // bothered to list it in dependsOn. So we add those in ourselves.
     const derived = referencedSteps(args);
     const dependsOn = [...new Set([...declared.filter((d) => typeof d === 'string'), ...derived])];
 
@@ -115,8 +118,9 @@ export function validatePlan(
     .map((s) => s.id)
     .filter((id) => id !== finalStep && !contributesTo(id, finalStep!, steps));
   if (unreachable.length) {
-    // Not fatal -- a step can legitimately be a side effect (a file write) --
-    // but it is worth surfacing, because it is usually a broken data flow.
+    // Only a warning, not an error. A step can genuinely be a dead end on
+    // purpose (like writing a file), but usually it means the data flow is
+    // broken and the planner forgot to connect something.
     errors.push(
       `WARN steps [${unreachable.join(', ')}] do not feed into finalStep "${finalStep}"`,
     );
@@ -132,7 +136,8 @@ export function validatePlan(
   };
 }
 
-/** Step ids referenced by `{{stepId.path}}` templates anywhere in `args`. */
+// Walks through args (including nested objects/arrays) and collects every
+// step id mentioned in a {{stepId}} or {{stepId.some.path}} template.
 export function referencedSteps(args: unknown): string[] {
   const found = new Set<string>();
   const walk = (v: unknown): void => {

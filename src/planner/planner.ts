@@ -3,19 +3,18 @@ import type { ToolRegistry } from '../registry/toolRegistry.ts';
 import { extractJSON } from '../llm/provider.ts';
 import { validatePlan } from './schema.ts';
 
-/**
- * Turns a natural-language goal into a validated workflow DAG.
- *
- * The loop is: prompt -> parse -> validate -> (on failure) feed the exact
- * validation errors back and ask for a corrected plan. Bounded by
- * `maxRepairs`, because a planner that cannot produce a legal plan in three
- * tries will not produce one in thirty, and each try costs tokens.
- *
- * Why a DAG up front instead of step-by-step ReAct: the whole plan is
- * inspectable and checkable *before* any side effect runs, independent steps
- * can execute concurrently, and failures are localised to a node rather than
- * poisoning one long chat transcript.
- */
+// Turns a plain English goal into a validated plan.
+//
+// The loop: ask the model -> parse the JSON -> validate it -> if it's invalid,
+// send the exact errors back and ask for a fix. Capped at maxRepairs, because
+// a model that can't produce a valid plan in 3 tries won't manage it in 30,
+// and every try costs tokens.
+//
+// Why build the whole plan up front instead of deciding one step at a time
+// (the ReAct style)?
+//   - we can check the entire plan before anything runs
+//   - steps that don't depend on each other can run in parallel
+//   - a failure is isolated to one step instead of ruining one long chat
 
 const SYSTEM = `<<PLANNER>>
 You are a workflow planner. You do not execute anything. You emit a plan.

@@ -1,133 +1,141 @@
-# Architecture
+# How it works
 
-The design constraint everything follows from: **a language model is an
-unreliable component in an otherwise deterministic system.** So it is confined
-to one job — emitting data — and every boundary it touches is checked.
+The assumption behind the whole design: **an LLM is an unreliable part inside an
+otherwise normal program.** So it gets one job — produce a plan — and everything
+it touches gets checked.
 
-Literature this builds on, and where it deliberately diverges, is in
-[`RELATED_WORK.md`](RELATED_WORK.md).
+Papers this builds on are in [`RELATED_WORK.md`](RELATED_WORK.md).
 
-## Phases
+## Stage 1: Plan (`src/planner/`)
 
-### 1. Plan (`src/planner/`)
+The model gets the goal plus the list of tools, and returns a JSON plan. It
+never gets the ability to run anything.
 
-The model receives the goal and a rendered tool catalogue and returns a JSON DAG.
-It never receives the ability to act.
+Two things happen to that reply before anyone else sees it.
 
-Two things happen to that response before anything else sees it:
+### Getting the JSON out
 
-**JSON rescue** (`extractJSON`). Models fence JSON, prefix it with prose, or add
-commentary despite a "JSON only" instruction. Brace-matching that is aware of
-strings and escapes is more reliable than a regex — and far more reliable than
-trusting the instruction.
+Models wrap JSON in ```` ```json ```` fences, put "Sure, here you go!" in front
+of it, or add a sentence at the end — even when the prompt says JSON only. So
+`extractJSON` counts braces to find the first complete object, and skips over
+anything inside a string (otherwise a `}` in a text value ends the object early).
 
-**Validation** (`validatePlan`). Every check exists because a planner does this:
+### Validating it
 
-| Failure | Check |
+`validatePlan` checks all of this. Every item is something a model actually did
+to me while I was building this:
+
+| What the model does wrong | What we check |
 |---|---|
-| invents a tool | tool must be in the registry; error names the legal set |
-| invents / mistypes an argument | shallow type-check against the tool's param spec |
-| references a step that does not exist | every `dependsOn` must resolve to a step id |
-| forgets to declare a dependency | `{{stepId}}` refs are parsed out of args and merged in |
-| emits a cycle | DFS three-colour cycle detection |
+| invents a tool | must be in the registry; error lists the real ones |
+| invents or mistypes an argument | checked against the tool's parameter spec |
+| references a step that isn't there | every `dependsOn` must be a real step id |
+| forgets to declare a dependency | `{{s1}}` in args adds `s1` automatically |
+| makes a loop | DFS cycle detection |
 | points `finalStep` at nothing | must be one of the step ids |
-| emits an unbounded plan | hard step ceiling |
-| leaves a step wired to nothing | reported as a warning, not fatal — a side effect can legitimately be a leaf |
+| returns a 40-step plan | hard limit on step count |
+| leaves a step connected to nothing | warning only — a file write can legitimately be a dead end |
 
-A failed validation is not an error the user sees. The messages are written to be
-*repairable*: they say what is wrong **and what is legal**, and go straight back
-to the model. Bounded at two repairs, because a planner that cannot produce a
-legal plan in three tries will not produce one in thirty.
+If validation fails, the user never sees an error. The error messages are
+written so the *model* can act on them — they say what's wrong and what's
+allowed — and get sent straight back. Capped at 2 repairs; a model that can't
+produce a valid plan in 3 tries won't do it in 30.
 
-### 2. Execute (`src/executor/`)
+## Stage 2: Execute (`src/executor/`)
 
-Dependency-ready scheduling, not level-by-level. A step starts the moment all of
-its dependencies have *succeeded*, subject to a concurrency cap. The common shape
-of an LLM workflow is a wide fan-out feeding a narrow synthesis; running that in
-barriers wastes most of the wall clock.
+A step starts as soon as all the steps it depends on have succeeded, up to a
+concurrency limit. It does not wait for a whole "level" of the graph to finish.
 
-**Reference resolution.** `{{s2}}` alone returns the referenced value with its
-type intact — a number stays a number. Embedded in a larger string it
-interpolates as text. If the referenced output is JSON-as-text, a path like
-`{{s1.user.name}}` parses it and reaches in.
+That matters because the normal shape of one of these workflows is "fetch five
+things, then combine them". Running those five one at a time wastes most of the
+wall clock for no reason.
 
-**Failure policy** splits by kind, which matters more than it looks:
+### Passing data between steps
 
-- *Transient* (timeout, `ECONNRESET`, 429, 5xx) → retry with exponential backoff.
-- *Semantic* (bad argument, wrong tool) → no retry. The identical call produces
-  the identical wrong result; this case belongs to the replanner.
-- *Mutating tools* → never retried, regardless. Retrying a side effect is how the
-  same file gets written twice.
+`{{s2}}` on its own returns the actual value with its type intact — a number
+stays a number. `total is {{s2}}` turns it into text. Without that distinction
+every number would silently become `"42"` and the next step would break.
 
-When a step fails, everything downstream is marked `skipped` rather than left
-hanging, so the trace shows the blast radius.
+If a step returned JSON as a string, `{{s1.user.name}}` parses it and reaches
+inside.
 
-### 3. Verify (`src/verifier/`)
+### When something fails
 
-The failure this exists for is the **confident wrong answer**: a step that
-succeeds mechanically while answering the wrong question. Nothing throws, so an
-unverified pipeline reports success and returns garbage.
+- **Temporary** (timeout, `ECONNRESET`, 429, 5xx) → retry with a growing delay.
+- **Real** (wrong argument, wrong tool) → no retry. The same call gives the same
+  wrong result. That's the replanner's job, not the executor's.
+- **Anything marked `mutating`** → never retried, no matter what. Retrying
+  something that writes a file can write it twice.
 
-A three-layer cascade, model consulted last:
+If a step fails, everything downstream of it is marked `skipped` rather than
+left hanging, so the log shows how far the damage spread.
 
-1. **Structural** — empty, whitespace-only, error-shaped output.
-2. **Type** — the expectation names a number and there are no digits.
-3. **Semantic** — an LLM judge against the step's stated `expects`.
+## Stage 3: Verify (`src/verifier/`)
 
-Ordering is the point. Layers 1–2 are deterministic, free, and cannot be talked
-out of a correct verdict; they catch most bad outputs. Huang et al. (ICLR 2024)
-is the reason layer 3 is last rather than first — intrinsic self-correction
-without an external signal often makes things worse.
+This exists for one specific failure: **the step worked and the answer is still
+wrong.** Nothing throws, so without a check the run reports success and hands
+back garbage.
 
-The judge returns a **confidence**, not just a boolean, because judges are biased
-(Zheng et al., 2023). A low-confidence pass at step level still gets re-examined
-at goal level instead of being taken at face value. An unparseable judge response
-is treated as a low-confidence pass, never as a failure — the verifier
-malfunctioning is not evidence that the work was wrong.
+Three layers, cheapest first:
 
-### 4. Replan (`src/replanner/`)
+1. **Structural** — empty, whitespace, or an error message.
+2. **Type** — the expectation mentions a number and there are no digits.
+3. **LLM judge** — ask a model whether the output matches what was expected.
 
-Three things separate this from "call the planner again":
+The order is deliberate. Layers 1 and 2 are free, deterministic, and can't be
+argued out of a correct verdict, and they catch most bad outputs. The model
+check goes last because it's both the slowest and the least trustworthy —
+Huang et al. (ICLR 2024) showed that asking a model to check itself with no
+outside signal often makes things *worse*.
 
-**Evidence.** The failed step id, its tool, the actual error text and the
-verifier's stated reason all go in. Without the specific reason, models re-emit
+The judge returns a confidence number, not just true/false, because judges are
+biased (Zheng et al., 2023). A low-confidence pass on a step still gets looked
+at again when the final answer is checked.
+
+If the judge's reply can't be parsed, that counts as a low-confidence **pass**,
+never a failure. The verifier breaking is not evidence that the work was wrong.
+
+## Stage 4: Replan (`src/replanner/`)
+
+Three things make this different from just calling the planner again.
+
+**It sends the evidence.** The step that broke, the actual error text, and what
+the verifier said. Tell a model only "that didn't work" and it usually returns
 the same plan with cosmetic edits.
 
-**Reuse.** Steps that succeeded keep their outputs. But a step is carried into
-the repaired plan only if **id, tool and arguments all match** — matching on id
-alone silently reuses a stale output for a step the replanner deliberately
-changed, and the run then succeeds with the old answer. That is a bug that looks
-exactly like success, which is the worst kind.
+**It keeps what worked.** But a finished step is only reused if the new plan
+asks for the exact same call — same id, same tool, same args. Checking just the
+id would mean that if the replanner deliberately changed a step's arguments,
+we'd hand back the old output and the run would "succeed" with a stale answer.
+That bug looks identical to success, which makes it the worst one to have.
 
-**A real budget.** After `maxReplans` the run terminates as an honest failure
-carrying the last diagnosis. A repair that reproduces the previous plan
-byte-for-byte is rejected outright, so the budget is not consumed by identical
-attempts.
+**There's a real limit.** After `maxReplans` the run stops and reports failure
+with the last diagnosis. And a "fix" that's byte-for-byte identical to the
+broken plan is rejected immediately, so the budget isn't spent re-running the
+same failing steps.
 
-## Security boundary
+## Security
 
-Once tool output re-enters a prompt, untrusted text is adjacent to control flow.
-The mitigations here are structural rather than prompt-based, because prompt-based
-defences are themselves subject to injection:
+Once tool output goes back into a prompt, untrusted text is sitting next to
+control flow. The defences here are structural rather than prompt-based,
+because prompt-based defences can themselves be injected:
 
-- The model emits a plan, never an action. Actions come from a closed registry.
-- Arithmetic is parsed with a shunting-yard evaluator, never `eval`. A sticky
-  scanner is used deliberately: `String.match` silently *drops* unrecognised
-  characters, so `process.exit(1)` would tokenise to `["(", "1", ")"]` and
-  quietly evaluate to `1`. Unknown input must be an error, not a number.
-- Filesystem tools are confined to a workspace root, with `../` traversal
-  rejected rather than normalised away, and absolute paths refused.
-- Network access is off by default in evals; `http_get` is fixture-backed.
+- The model returns a plan, never an action. Actions only come from the registry.
+- Maths is parsed, never `eval`-ed. Note the tokeniser uses a sticky (`/y`)
+  regex, because `String.match` silently *drops* characters it doesn't
+  recognise — `process.exit(1)` tokenised to `["(", "1", ")"]` and returned `1`
+  before I caught it.
+- File tools are locked to one folder, and `../` is rejected rather than
+  normalised away. Absolute paths are refused.
+- Network is off by default in evals; `http_get` reads from fixtures instead.
 
-## Observability
+## The run log
 
-Every phase transition, tool call, retry and verdict is a timestamped trace
-event. A run that only reports `success: false` is undebuggable; the traces in
-the README are unedited output from `formatTrace`.
+Every stage change, tool call, retry and verdict is recorded with a timestamp.
+A run that only says `success: false` is impossible to debug. The traces in the
+README are unedited output from `formatTrace`.
 
-## Extending it
-
-Add a tool:
+## Adding your own tool
 
 ```ts
 registry.register({
@@ -139,9 +147,11 @@ registry.register({
 });
 ```
 
-It is now in the planner prompt, argument-checked at validation, and usable in
-plans. Nothing else changes — which is the property the registry exists to give.
+That's it. It now appears in the planner prompt, its arguments get checked
+during validation, and plans can use it. Nothing else changes — that's the
+point of having a registry.
 
-Swap the model: implement `LLMProvider` (two methods) and pass it to
-`new Orchestrator(...)`. `MockProvider` and `OpenRouterProvider` are the two
-reference implementations.
+## Using a different model
+
+Implement `LLMProvider` (two members) and pass it to `new Orchestrator(...)`.
+`MockProvider` and `OpenRouterProvider` are both short enough to copy from.
