@@ -1,5 +1,8 @@
 node_modules/
+.claude/
 workspace/
+workspace-eval/
 evals/results/
 .env
+.vercel
 *.log

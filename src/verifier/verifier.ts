@@ -29,11 +29,25 @@ Judge only what is in front of you. An output that is well-formed but answers a
 different question FAILS. An output that restates the task instead of doing it
 FAILS. Do not be charitable.`;
 
+// How much checking to do. Only 'full' is the real thing; the other two exist
+// so an experiment can turn verification down and measure what it was buying.
+//
+//   full        structural -> type -> LLM judge   (the default)
+//   structural  the cheap checks only, no model call
+//   off         everything passes
+//
+// 'off' is not a performance setting. It is the control group: it is what an
+// agent looks like when a step can run fine and still be wrong, and nothing
+// is watching.
+export type VerifierMode = 'full' | 'structural' | 'off';
+
 export class Verifier {
   private readonly llm: LLMProvider;
+  private readonly mode: VerifierMode;
 
-  constructor(llm: LLMProvider) {
+  constructor(llm: LLMProvider, mode: VerifierMode = 'full') {
     this.llm = llm;
+    this.mode = mode;
   }
 
   // The cheap checks. Returns null if it can't tell either way,
@@ -58,19 +72,33 @@ export class Verifier {
 
   async verifyStep(step: Plan['steps'][number], result: StepResult): Promise<Verdict> {
     if (result.status !== 'ok') {
+      // A step that threw is a failure at any mode. This is not a judgement
+      // call, so turning the verifier off does not hide it.
       return { passed: false, reason: result.error ?? 'step did not complete', confidence: 1 };
+    }
+    if (this.mode === 'off') {
+      return { passed: true, reason: 'verification disabled', confidence: 0 };
     }
     const structural = Verifier.structural(result.output, step.expects);
     if (structural) return structural;
     if (!step.expects) {
       return { passed: true, reason: 'no expectation declared; output is non-empty', confidence: 0.5 };
     }
+    if (this.mode === 'structural') {
+      return { passed: true, reason: 'structural checks only; no judge was run', confidence: 0.3 };
+    }
     return await this.judge(step.expects, result.output, `tool ${step.tool}`);
   }
 
   async verifyGoal(goal: string, answer: unknown): Promise<Verdict> {
+    if (this.mode === 'off') {
+      return { passed: true, reason: 'verification disabled', confidence: 0 };
+    }
     const structural = Verifier.structural(answer, goal);
     if (structural) return structural;
+    if (this.mode === 'structural') {
+      return { passed: true, reason: 'structural checks only; no judge was run', confidence: 0.3 };
+    }
     return await this.judge(`A correct, complete answer to: ${goal}`, answer, 'final answer');
   }
 

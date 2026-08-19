@@ -16,7 +16,8 @@ export { MockProvider } from './llm/mock.ts';
 export { OpenRouterProvider } from './llm/openrouter.ts';
 export { validatePlan } from './planner/schema.ts';
 export { resolveRefs } from './executor/executor.ts';
-export { Verifier } from './verifier/verifier.ts';
+export { Verifier, type VerifierMode } from './verifier/verifier.ts';
+export { Planner, PLANNER_SYSTEM_PROMPT } from './planner/planner.ts';
 export { formatRun, formatTrace } from './observability/trace.ts';
 
 // This is the main class that ties everything together.
@@ -50,13 +51,17 @@ export class Orchestrator {
     this.config = config;
     this.llm = new InstrumentedProvider(provider);
     const maxSteps = config.maxSteps ?? 12;
-    this.planner = new Planner(this.llm, registry, { maxSteps });
+    this.planner = new Planner(this.llm, registry, {
+      maxSteps,
+      maxRepairs: config.maxPlanRepairs,
+      systemPrompt: config.plannerSystemPrompt,
+    });
     this.executor = new Executor(registry, this.llm, {
       concurrency: config.concurrency ?? 4,
       maxStepRetries: config.maxStepRetries ?? 2,
       stepTimeoutMs: config.stepTimeoutMs ?? 30_000,
     });
-    this.verifier = new Verifier(this.llm);
+    this.verifier = new Verifier(this.llm, config.verifierMode ?? 'full');
     this.replanner = new Replanner(this.llm, registry, maxSteps);
   }
 
@@ -84,7 +89,9 @@ export class Orchestrator {
     tracer.emit({
       phase: 'plan', level: 'info',
       msg: `plan accepted: ${plan.steps.length} steps (${planned.attempts} attempt${planned.attempts > 1 ? 's' : ''})`,
-      data: plan.steps.map((s) => `${s.id}:${s.tool}`),
+      // The whole plan, not a summary of it. A trace you cannot reconstruct the
+      // run from is decoration.
+      data: { plan, attempts: planned.attempts },
     });
 
     let carry: ExecutionState | undefined;
@@ -161,7 +168,7 @@ export class Orchestrator {
       tracer.emit({
         phase: 'replan', level: 'info',
         msg: `new plan: ${plan.steps.length} steps, reusing ${carry.outputs.size} completed`,
-        data: { diagnosis: lastDiagnosis },
+        data: { plan, diagnosis: lastDiagnosis, carried: [...carry.outputs.keys()] },
       });
     }
   }

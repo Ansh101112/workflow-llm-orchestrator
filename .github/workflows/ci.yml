@@ -14,9 +14,35 @@ jobs:
         with:
           node-version: "24"
       - run: npm install
+
       - name: Typecheck
         run: npm run typecheck
+
       - name: Unit tests
         run: npm test
-      - name: Eval suite (mock provider, deterministic)
-        run: npm run eval -- --provider mock --fail-under 1.0
+
+      # The reference configuration is the one the README quotes numbers for, so
+      # it has to stay at 100%. This is the gate.
+      - name: Eval suite -- reference (mock provider, deterministic)
+        run: npm run eval -- --variant reference --fail-under 1.0
+
+      # The other baselines are allowed to score badly -- scoring badly is their
+      # job. What is being checked is that each one still runs to completion, so
+      # the leaderboard on the site cannot fill up with crashes.
+      - name: Eval suite -- every other baseline runs to completion
+        run: |
+          for v in no-verifier structural-only no-replan single-step serial; do
+            echo "::group::$v"
+            npm run eval --silent -- --variant "$v"
+            echo "::endgroup::"
+          done
+
+      # The site is served by Vercel's Node builder, which compiles the API
+      # entrypoints with esbuild. Bundling them here catches an import the
+      # deployment could not resolve, before it becomes a broken production page
+      # rather than a failed build.
+      - name: Web API bundles
+        run: |
+          npx --yes esbuild@0.24.0 api/meta.ts api/harness.ts api/run.ts \
+            --bundle --platform=node --format=esm --target=node22 \
+            --outdir=/tmp/api-bundle-check

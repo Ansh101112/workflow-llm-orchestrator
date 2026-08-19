@@ -146,6 +146,14 @@ export interface OrchestratorConfig {
   stepTimeoutMs?: number;
   // Check every step against its `expects`, not just the final answer
   verifySteps?: boolean;
+  // How hard the verifier looks. 'full' (default) runs the LLM judge,
+  // 'structural' stops at the cheap checks, 'off' passes everything.
+  verifierMode?: 'full' | 'structural' | 'off';
+  // How many times the planner may be handed its validation errors and asked
+  // to fix them before we give up.
+  maxPlanRepairs?: number;
+  // Replace the planner's instructions. Unset uses the built-in prompt.
+  plannerSystemPrompt?: string;
   // How many independent steps can run at once
   concurrency?: number;
   onEvent?: (e: TraceEvent) => void;

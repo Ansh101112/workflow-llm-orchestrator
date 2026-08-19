@@ -1,7 +1,7 @@
 {
   "name": "workflow-llm-orchestrator",
   "version": "0.1.0",
-  "description": "Plan-verify-replan orchestration for LLM workflows: goal -> validated DAG -> parallel tool execution -> verification -> bounded repair",
+  "description": "Plan-verify-replan orchestration for LLM workflows: goal -> validated DAG -> parallel tool execution -> verification -> bounded repair. Ships with a live harness you can run in the browser.",
   "type": "module",
   "main": "src/index.ts",
   "engines": {
@@ -9,9 +9,11 @@
   },
   "scripts": {
     "start": "node src/cli.ts",
+    "dev": "node dev-server.ts",
     "demo": "node src/cli.ts --trace \"sum the numbers in data.csv and write the total to out.txt\"",
     "test": "node --test \"tests/**/*.test.ts\"",
     "eval": "node evals/run.ts",
+    "eval:all": "node evals/run.ts --list",
     "typecheck": "tsc --noEmit"
   },
   "keywords": [
@@ -21,7 +23,9 @@
     "planning",
     "tool-calling",
     "workflow",
-    "dag"
+    "dag",
+    "evals",
+    "agent-benchmark"
   ],
   "license": "MIT",
   "author": "Anshuman Tiwari",

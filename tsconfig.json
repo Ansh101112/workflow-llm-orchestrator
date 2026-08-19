@@ -10,7 +10,17 @@
     "strict": true,
     "noUncheckedIndexedAccess": false,
     "skipLibCheck": true,
-    "lib": ["ES2023", "DOM"]
+    "lib": [
+      "ES2023",
+      "DOM"
+    ]
   },
-  "include": ["src", "tests", "evals"]
+  "include": [
+    "src",
+    "tests",
+    "evals",
+    "api",
+    "lib",
+    "dev-server.ts"
+  ]
 }

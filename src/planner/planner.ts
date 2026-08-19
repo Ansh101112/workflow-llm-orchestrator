@@ -51,6 +51,10 @@ Rules:
 export interface PlannerOptions {
   maxRepairs?: number;
   maxSteps?: number;
+  // Swap out the planner instructions. Unset means the SYSTEM text above.
+  // It's here so an experiment can measure what the prompt is actually worth
+  // rather than assume it.
+  systemPrompt?: string;
 }
 
 export interface PlanOutcome {
@@ -77,7 +81,7 @@ export class Planner {
     // Annotated, not inferred: the repair loop appends 'assistant' turns below,
     // and an inferred literal type would narrow this to 'system' | 'user'.
     const messages: LLMMessage[] = [
-      { role: 'system', content: SYSTEM },
+      { role: 'system', content: this.opts.systemPrompt?.trim() || SYSTEM },
       {
         role: 'user',
         content: `AVAILABLE TOOLS:\n${this.registry.describe()}\n\nGOAL: ${goal}`,
@@ -125,3 +129,6 @@ export class Planner {
     return { errors, attempts: maxRepairs + 1 };
   }
 }
+
+// Exported so a caller can show the default as an editable starting point.
+export { SYSTEM as PLANNER_SYSTEM_PROMPT };

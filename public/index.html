@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>workflow-llm-orchestrator &mdash; live harness</title>
+<meta name="description" content="Plan-verify-replan orchestration for LLM workflows. Build a variant of the orchestrator in the browser, run the real eval harness against it, and inspect every plan, step, verdict and trace event.">
+<meta name="color-scheme" content="dark light">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230b0f17'/><g fill='none' stroke='%235eead4' stroke-width='2.2' stroke-linecap='round'><path d='M8 16h6M18 10h6M18 22h6'/><path d='M14 16c0-3 1.5-6 4-6M14 16c0 3 1.5 6 4 6'/></g><circle cx='7' cy='16' r='2.6' fill='%235eead4'/><circle cx='25' cy='10' r='2.6' fill='%23fbbf24'/><circle cx='25' cy='22' r='2.6' fill='%23f472b6'/></svg>">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+
+<header class="masthead">
+  <div class="wrap masthead-inner">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <div>
+        <h1>workflow&#8209;llm&#8209;orchestrator</h1>
+        <p class="brand-sub">Plan &rarr; validate &rarr; execute &rarr; verify &rarr; replan. A live harness for it.</p>
+      </div>
+    </div>
+    <nav class="masthead-links">
+      <a href="https://github.com/Ansh101112/workflow-llm-orchestrator" target="_blank" rel="noopener noreferrer">Source</a>
+      <a href="https://github.com/Ansh101112/workflow-llm-orchestrator/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener noreferrer">Architecture</a>
+      <a href="https://github.com/Ansh101112/workflow-llm-orchestrator/blob/main/docs/RELATED_WORK.md" target="_blank" rel="noopener noreferrer">Papers</a>
+    </nav>
+  </div>
+</header>
+
+<section class="hero">
+  <div class="wrap">
+    <p class="hero-lede">
+      An LLM is asked for a <strong>plan</strong>, never an action. The runtime decides whether that
+      plan is legal, runs the steps that can run in parallel, checks the results, and repairs
+      whatever was wrong &mdash; keeping the work that already succeeded.
+    </p>
+    <p class="hero-sub">
+      Change any part of that pipeline below and run the same eval suite CI runs. Every plan,
+      every step, every verdict and every trace event is inspectable.
+    </p>
+    <div class="hero-flow" aria-label="Pipeline stages">
+      <span class="stage stage-plan">plan</span><span class="arrow">&rarr;</span>
+      <span class="stage stage-validate">validate</span><span class="arrow">&rarr;</span>
+      <span class="stage stage-execute">execute</span><span class="arrow">&rarr;</span>
+      <span class="stage stage-verify">verify</span><span class="arrow">&rarr;</span>
+      <span class="stage stage-finish">answer</span>
+      <span class="loopback">&#8617; replan</span>
+    </div>
+  </div>
+</section>
+
+<nav class="tabs wrap" role="tablist">
+  <button class="tab is-active" data-tab="board" role="tab" aria-selected="true">Leaderboard</button>
+  <button class="tab" data-tab="build" role="tab" aria-selected="false">Build a variant</button>
+  <button class="tab" data-tab="play" role="tab" aria-selected="false">Playground</button>
+  <button class="tab" data-tab="suite" role="tab" aria-selected="false">The suite</button>
+</nav>
+
+<main class="wrap">
+
+  <!-- ─────────────────────────── LEADERBOARD ─────────────────────────── -->
+  <section id="panel-board" class="panel is-active" role="tabpanel">
+    <div class="panel-head">
+      <div>
+        <h2>Leaderboard</h2>
+        <p class="muted">
+          Six shipped configurations, each changing exactly one thing about the pipeline, plus
+          anything you build. Press run and the real harness executes server-side, one task per
+          request, filling in as it goes.
+        </p>
+      </div>
+      <div class="panel-actions">
+        <button id="run-all" class="btn btn-primary">Run every variant</button>
+        <button id="clear-mine" class="btn btn-ghost" hidden>Clear my variants</button>
+      </div>
+    </div>
+
+    <div class="table-scroll">
+      <table class="board" id="board">
+        <thead>
+          <tr>
+            <th class="col-name">Variant</th>
+            <th>Tasks passed</th>
+            <th class="num" title="Plans that validated on the first pass">Plan&nbsp;valid</th>
+            <th class="num" title="Repair cycles per task">Replans</th>
+            <th class="num" title="Outputs the verifier rejected">Caught</th>
+            <th class="num" title="LLM calls per task">Calls</th>
+            <th class="num" title="Prompt + completion tokens per task">Tokens</th>
+            <th class="num" title="Wall time per task">ms</th>
+            <th class="col-act"></th>
+          </tr>
+        </thead>
+        <tbody id="board-body"></tbody>
+      </table>
+    </div>
+    <p class="footnote" id="board-note"></p>
+  </section>
+
+  <!-- ───────────────────────────── BUILDER ───────────────────────────── -->
+  <section id="panel-build" class="panel" role="tabpanel">
+    <div class="panel-head">
+      <div>
+        <h2>Build a variant</h2>
+        <p class="muted">
+          Every field here maps to a real knob on the orchestrator. Nothing is simulated &mdash;
+          the configuration you assemble is handed to the same <code>Orchestrator</code> class the
+          CLI uses.
+        </p>
+      </div>
+    </div>
+
+    <div class="builder">
+      <form id="builder-form" class="builder-form" autocomplete="off">
+
+        <fieldset class="card">
+          <legend>Identity</legend>
+          <div class="grid-2">
+            <label class="field">
+              <span>Name</span>
+              <input type="text" name="name" maxlength="60" placeholder="My orchestrator">
+            </label>
+            <label class="field">
+              <span>Based on</span>
+              <select name="basedOn" id="based-on"></select>
+            </label>
+          </div>
+          <label class="field">
+            <span>Tagline <em>what is this variant for?</em></span>
+            <input type="text" name="tagline" maxlength="160" placeholder="Cheap checks only, no judge">
+          </label>
+        </fieldset>
+
+        <fieldset class="card">
+          <legend>Model</legend>
+          <div class="radio-row">
+            <label class="radio">
+              <input type="radio" name="provider" value="mock" checked>
+              <span><strong>Mock</strong><em>Offline, deterministic. Measures the engine.</em></span>
+            </label>
+            <label class="radio">
+              <input type="radio" name="provider" value="openrouter">
+              <span><strong>OpenRouter</strong><em>A real model. Measures the model.</em></span>
+            </label>
+          </div>
+          <div id="openrouter-fields" hidden>
+            <div class="grid-2">
+              <label class="field">
+                <span>Model</span>
+                <input type="text" name="model" placeholder="anthropic/claude-sonnet-4.5">
+              </label>
+              <label class="field">
+                <span>Your OpenRouter API key</span>
+                <input type="password" name="apiKey" placeholder="sk-or-..." autocomplete="off">
+              </label>
+            </div>
+            <p class="note note-warn">
+              The key is sent with each request, used for that request, and never written to disk
+              or logged. There is no server-side key to fall back on. Prefer not to paste one?
+              Everything except real-model runs works on mock.
+            </p>
+          </div>
+        </fieldset>
+
+        <fieldset class="card">
+          <legend>Tools <em class="legend-note">the planner is shown exactly this list &mdash; there are no hidden tools</em></legend>
+          <div id="tool-list" class="tool-list"></div>
+        </fieldset>
+
+        <fieldset class="card">
+          <legend>Verification</legend>
+          <label class="switch">
+            <input type="checkbox" name="verifySteps" checked>
+            <span><strong>Verify every step</strong><em>Off means only the final answer is checked.</em></span>
+          </label>
+          <label class="field">
+            <span>How hard the verifier looks</span>
+            <select name="verifierMode">
+              <option value="full">full &mdash; structural, then type, then an LLM judge</option>
+              <option value="structural">structural &mdash; the free checks only, no judge call</option>
+              <option value="off">off &mdash; nothing is checked, everything passes</option>
+            </select>
+          </label>
+          <p class="note" id="verifier-note"></p>
+        </fieldset>
+
+        <fieldset class="card">
+          <legend>Planning &amp; repair</legend>
+          <div class="grid-2">
+            <label class="field range">
+              <span>Max steps in a plan <output name="maxStepsOut"></output></span>
+              <input type="range" name="maxSteps" min="1" max="24" step="1" value="12">
+              <em>Plans longer than this are rejected before anything runs.</em>
+            </label>
+            <label class="field range">
+              <span>Plan repair attempts <output name="maxPlanRepairsOut"></output></span>
+              <input type="range" name="maxPlanRepairs" min="0" max="4" step="1" value="2">
+              <em>How many times an invalid plan is handed back with its errors.</em>
+            </label>
+            <label class="field range">
+              <span>Replan budget <output name="maxReplansOut"></output></span>
+              <input type="range" name="maxReplans" min="0" max="5" step="1" value="2">
+              <em>Repair cycles after a run fails verification. 0 disables recovery.</em>
+            </label>
+            <label class="field range">
+              <span>Step retries <output name="maxStepRetriesOut"></output></span>
+              <input type="range" name="maxStepRetries" min="0" max="4" step="1" value="2">
+              <em>Transient failures only. Mutating tools are never retried.</em>
+            </label>
+          </div>
+        </fieldset>
+
+        <fieldset class="card">
+          <legend>Execution</legend>
+          <div class="grid-2">
+            <label class="field range">
+              <span>Concurrency <output name="concurrencyOut"></output></span>
+              <input type="range" name="concurrency" min="1" max="8" step="1" value="4">
+              <em>Independent steps running at once. 1 makes the DAG a queue.</em>
+            </label>
+            <label class="field range">
+              <span>Step timeout <output name="stepTimeoutMsOut"></output></span>
+              <input type="range" name="stepTimeoutMs" min="1000" max="30000" step="1000" value="30000">
+              <em>A step past this is aborted and treated as transient.</em>
+            </label>
+          </div>
+        </fieldset>
+
+        <fieldset class="card">
+          <legend>Planner prompt</legend>
+          <p class="note">
+            Leave this untouched to use the built-in prompt. Editing it is the cheapest experiment
+            available: change the instructions, rerun the suite, read the delta.
+          </p>
+          <textarea name="plannerSystemPrompt" rows="10" spellcheck="false"></textarea>
+          <div class="row-actions">
+            <button type="button" class="btn btn-ghost btn-sm" id="reset-prompt">Restore default prompt</button>
+          </div>
+        </fieldset>
+
+        <fieldset class="card">
+          <legend>Tasks to run</legend>
+          <div id="task-list" class="task-list"></div>
+        </fieldset>
+      </form>
+
+      <aside class="builder-side">
+        <div class="card sticky">
+          <h3>Run it</h3>
+          <div id="config-summary" class="summary"></div>
+          <button type="button" id="run-variant" class="btn btn-primary btn-block">Run the harness</button>
+          <div class="row-actions stack">
+            <button type="button" id="save-variant" class="btn btn-ghost btn-sm">Save to leaderboard</button>
+            <button type="button" id="share-variant" class="btn btn-ghost btn-sm">Copy share link</button>
+            <button type="button" id="export-variant" class="btn btn-ghost btn-sm">Copy as JSON</button>
+          </div>
+          <p class="note" id="builder-status"></p>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ──────────────────────────── PLAYGROUND ─────────────────────────── -->
+  <section id="panel-play" class="panel" role="tabpanel">
+    <div class="panel-head">
+      <div>
+        <h2>Playground</h2>
+        <p class="muted">
+          One goal, one run, full detail. No grading here &mdash; there is no expected answer for a
+          goal you just typed, so what you get is the plan, the steps, the verdicts and the trace.
+        </p>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="play-row">
+        <input type="text" id="play-goal" maxlength="400" placeholder="Sum the numbers in data.csv and write the total to out.txt">
+        <select id="play-variant"></select>
+        <button id="play-run" class="btn btn-primary">Run</button>
+      </div>
+      <div class="chips" id="play-presets"></div>
+      <p class="note" id="play-note"></p>
+    </div>
+
+    <div id="play-result"></div>
+  </section>
+
+  <!-- ───────────────────────────── THE SUITE ─────────────────────────── -->
+  <section id="panel-suite" class="panel" role="tabpanel">
+    <div class="panel-head">
+      <div>
+        <h2>What the harness measures</h2>
+        <p class="muted">
+          Five tasks, each probing something specific. Grading is deterministic code, never a model
+          &mdash; an eval that grades itself with an LLM is measuring the grader as much as the system.
+        </p>
+      </div>
+    </div>
+    <div id="suite-tasks"></div>
+
+    <div class="card">
+      <h3>Fixtures</h3>
+      <p class="note">
+        The workspace is re-seeded from scratch before every single task, so no run can be
+        contaminated by the one before it. Outbound network access is disabled on the hosted
+        harness; <code>http_get</code> is served from these fixtures only.
+      </p>
+      <div id="suite-fixtures"></div>
+    </div>
+
+    <div class="card">
+      <h3>Two provider modes, two different measurements</h3>
+      <div class="grid-2">
+        <div>
+          <h4 class="mode-h">mock</h4>
+          <p class="note">
+            A scripted fixture, not a model. Measures the <strong>engine</strong>: dependency
+            resolution, the validator rejecting bad plans, the verifier catching a wrong answer,
+            replanning recovering, the budget holding. Free, offline, identical every run &mdash;
+            which is what makes it something CI can gate on.
+          </p>
+        </div>
+        <div>
+          <h4 class="mode-h">openrouter</h4>
+          <p class="note">
+            Measures the <strong>model</strong>: how often its first plan is valid, how many steps it
+            uses, how often it needs repairing, what it costs. One agentic run tells you almost
+            nothing, so repeat it.
+          </p>
+        </div>
+      </div>
+      <p class="note">
+        Conflating these two is the standard mistake in agent benchmarks &mdash; it reports model
+        variance as though it were system behaviour.
+      </p>
+    </div>
+  </section>
+
+</main>
+
+<!-- Detail drawer: plan, steps, trace, files, grading -->
+<div id="drawer" class="drawer" hidden>
+  <div class="drawer-backdrop" data-close></div>
+  <div class="drawer-panel" role="dialog" aria-modal="true" aria-label="Run detail">
+    <div class="drawer-head">
+      <div>
+        <h3 id="drawer-title">Run detail</h3>
+        <p class="muted" id="drawer-sub"></p>
+      </div>
+      <button class="btn btn-ghost btn-sm" data-close>Close</button>
+    </div>
+    <div class="drawer-body" id="drawer-body"></div>
+  </div>
+</div>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <p>
+      MIT licensed. No runtime dependencies &mdash; the engine, the harness and this page ship with
+      zero packages between them.
+      <a href="https://github.com/Ansh101112/workflow-llm-orchestrator" target="_blank" rel="noopener noreferrer">Ansh101112/workflow-llm-orchestrator</a>
+    </p>
+  </div>
+</footer>
+
+<script src="/app.js" type="module"></script>
+</body>
+</html>

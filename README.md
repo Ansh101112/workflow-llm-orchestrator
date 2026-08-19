@@ -33,6 +33,31 @@ The rule the whole design follows: **the LLM only returns data, never actions.**
 It hands back a plan. The runtime decides whether that plan is legal and what
 actually runs.
 
+## The live harness
+
+There's a website. You can assemble your own configuration of the orchestrator
+in the browser — pick which tools exist, set the replan budget, turn the
+verifier down, rewrite the planner prompt — press **Run the harness**, and the
+real engine executes server-side against the same eval suite CI runs.
+
+You get the scorecard, and you can open any task and see:
+
+- the **plan graph** for every attempt, including the one that got thrown away
+- every **step**: arguments as planned, actual output, timing, retries, and what
+  the verifier said about it
+- the full **trace**, every event with its timestamp
+- the **workspace** afterwards, so a step that claims it wrote a file has to
+  prove it
+
+Configurations save to your browser and get a share link that reproduces the
+exact run, because under the mock provider the suite is deterministic.
+
+To run the site locally:
+
+```bash
+npm run dev      # http://localhost:3000
+```
+
 ## Why plan first instead of step-by-step
 
 The common way to build an agent is a ReAct loop — think, act, look at the
@@ -103,8 +128,10 @@ answer: 11.5 | replans: 1 | success: true
 ## Tests and evals
 
 ```bash
-npm test                                            # 18 tests
+npm test                                            # 32 tests
 npm run eval                                        # offline, same result every time
+npm run eval -- --list                              # the shipped configurations
+npm run eval -- --variant no-verifier               # run one of them
 npm run eval -- --provider openrouter --repeat 5    # real model, run 5x for variance
 ```
 
@@ -119,10 +146,11 @@ mistake in agent benchmarks:
   many steps it uses, how often it needs a replan, token cost. Use `--repeat`,
   because one agent run tells you almost nothing.
 
-Current engine suite (CI fails if this drops below 100%):
+Reference configuration (CI fails if this drops below 100%):
 
 ```
 task                     result steps replans caught   ms   tok(in/out)  calls
+------------------------------------------------------------------------------
 arith-percent            PASS       1       0      0     4    935/84        3
 http-json-path           PASS       2       0      0     1    954/126       3
 file-aggregate-write     PASS       3       0      0     4   1094/168       4
@@ -133,6 +161,43 @@ task success rate  : 5/5 (100.0%)     replan rate   : 0.20 per task
 plan validity      : 5/5              verifier hits : 1
 mean steps/task    : 2.00             llm calls/task: 3.8
 ```
+
+## What each stage is actually worth
+
+Every claim above is arguable until you turn the thing off and rerun. Six
+configurations ship with the repo, each changing exactly one part of the
+pipeline. These are measured numbers, not estimates — `npm run eval -- --variant <id>`
+reproduces any row, and the website runs them on demand.
+
+| configuration | passed | replans | caught | llm calls/task | tokens/task |
+|---|---|---|---|---|---|
+| `reference` — everything on | **5/5** | 0.20 | 1 | 3.8 | 1282 |
+| `structural-only` — free checks, no judge | **5/5** | 0.20 | 1 | **1.4** | 894 |
+| `serial` — concurrency 1 | **5/5** | 0.20 | 1 | 3.8 | 1282 |
+| `no-replan` — detects, cannot repair | 4/5 | 0.00 | 1 | 3.2 | 1074 |
+| `no-verifier` — nothing is checked | 4/5 | 0.00 | 0 | 1.2 | 748 |
+| `single-step` — no decomposition | 2/5 | 0.20 | 1 | 4.2 | 1772 |
+
+Reading it:
+
+- **`no-verifier` fails the way that should worry you.** It doesn't crash. The
+  run reports `success: true` and returns
+  `"WHAT IS THE AVERAGE OF THE NUMBERS IN DATA.CSV"` as the answer. Only the
+  external grader notices. That is the entire argument for the verifier stage,
+  and it is one row down from the configuration that gets it right.
+- **`no-replan` fails the way you'd want to fail.** Same score, completely
+  different failure: it *catches* the bad plan and then can't do anything about
+  it. Detection and repair are separate stages and the numbers separate them.
+- **`structural-only` is the uncomfortable one.** It matches the reference score
+  at roughly a third of the LLM calls. The goal text says "average of the
+  numbers", the wrong answer contains no digits, and the free type check catches
+  it before the judge is ever asked. On *this* suite, the LLM judge earns
+  nothing. That's a finding, not a bug — and it's exactly the kind of thing you
+  only learn by measuring, which is why the harness exists.
+- **`serial` is unchanged on correctness**, which is the half of the parallel-DAG
+  claim that matters. The wall-time half doesn't show up under the mock
+  provider, where a tool call costs microseconds and there's nothing to overlap.
+  Run it against a real model to see that difference.
 
 ## Things it handles (each one has a test)
 
@@ -170,11 +235,35 @@ src/
   tools/       calculator, aggregate, json_extract, http_get, files, llm_generate
   llm/         provider interface, OpenRouter, offline mock
   observability/  the run log
-evals/         eval tasks + metrics
-tests/         18 tests, plain node --test, no framework
+evals/
+  suite.ts     the tasks, the fixtures, and how an answer is graded
+  harness.ts   runs one task against one configuration -- the only place a task runs
+  variants.ts  the six shipped configurations, and validation of untrusted ones
+  run.ts       the command line front end
+api/           three serverless functions: metadata, one eval task, one ad-hoc goal
+public/        the website. no framework, no build step
+dev-server.ts  serves public/ and mounts api/ locally
+tests/         32 tests, plain node --test, no framework
 docs/ARCHITECTURE.md    how each stage works and why
 docs/RELATED_WORK.md    the papers this is based on
 ```
+
+The website and CI call the same `runTask` in `evals/harness.ts`. That's
+deliberate: a number on a project page that came from a second implementation is
+a number that agrees with CI right up until it quietly stops.
+
+## Deploying the harness
+
+The repo deploys to Vercel with no configuration — `vercel.json` points the
+static output at `public/` and the three files in `api/` become functions. There
+is no database and no server-side API key: configurations live in the visitor's
+browser, share links carry the whole config, and real-model runs require the
+visitor to supply their own OpenRouter key, which is used for that request and
+never stored.
+
+Outbound network access is disabled in the hosted harness. `http_get` is served
+from fixtures only, so a goal typed into the playground can't be used to make the
+deployment fetch arbitrary URLs.
 
 ## What it doesn't do
 
@@ -185,6 +274,8 @@ docs/RELATED_WORK.md    the papers this is based on
 - Nothing is saved to disk, so a crashed run can't be resumed.
 - No streaming, and no human approval step before a tool writes something.
 - Arguments are checked against a simple type spec, not full JSON Schema.
+- The leaderboard has no shared backend — a configuration you build is yours and
+  your share link's, not a global ranking.
 
 ## Papers
 
