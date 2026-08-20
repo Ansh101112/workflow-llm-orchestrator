@@ -283,7 +283,10 @@ evals/
   variants.ts  the six shipped configurations, and validation of untrusted ones
   run.ts       the command line front end
 web/browser.ts the browser entry point: same harness, MemoryWorkspace instead of a directory
-public/        the website. no framework, no dependencies, one <script>
+index.html     the site. no framework, no dependencies, one <script>
+app.js         the UI: leaderboard, builder, live run theatre, plan graphs
+styles.css
+engine.js      the bundled engine (generated; CI fails if it drifts from source)
 build.ts       bundles the engine for the browser; --serve to work on it
 tests/         41 tests, plain node --test, no framework
 docs/ARCHITECTURE.md    how each stage works and why
@@ -305,8 +308,14 @@ test suite runs every behavioural test against both.
 
 Pushing to `main` runs the tests, and only a green build gets published to
 GitHub Pages — the site reports eval numbers, so shipping one whose evals didn't
-pass would be publishing a lie. The workflow enables Pages through the API on
-first run, so a fork needs no repository settings changed.
+pass would be publishing a lie.
+
+The site lives at the repository root rather than in a subfolder. GitHub Pages
+can be set to publish either a built artifact or the branch as-is, and this
+layout serves correctly under both — a deployment that only works on one of two
+settings breaks the first time somebody touches the setting. `engine.js` is
+committed for the same reason (branch mode has no build step), and CI fails if
+the committed bundle ever stops matching its source.
 
 It's a static site with no backend, which also means no database and no
 server-side API key. Configurations live in the visitor's browser, share links

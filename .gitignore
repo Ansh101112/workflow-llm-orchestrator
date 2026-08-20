@@ -5,6 +5,6 @@ workspace-eval/
 evals/results/
 .env
 .vercel
-public/engine.js
-public/engine.js.map
+engine.js.map
+_site/
 *.log

@@ -56,12 +56,25 @@ jobs:
 
       - name: Bundle is free of node built-ins
         run: |
-          if grep -qE '(require\(|from ?")node:' public/engine.js; then
+          if grep -qE '(require\(|from ?")node:' engine.js; then
             echo "engine.js reached for a node built-in -- it cannot run in a browser"
-            grep -oE '(require\(|from ?")node:[a-z/]+' public/engine.js | sort -u
+            grep -oE '(require\(|from ?")node:[a-z/]+' engine.js | sort -u
             exit 1
           fi
-          echo "clean: $(wc -c < public/engine.js) bytes"
+          echo "clean: $(wc -c < engine.js) bytes"
+
+      # engine.js is committed, because GitHub Pages can be configured to
+      # publish the branch as-is and that mode has no build step. A committed
+      # artifact is only safe if something guarantees it still matches its
+      # source, so that is checked rather than assumed.
+      - name: Committed bundle matches its source
+        run: |
+          if ! git diff --quiet -- engine.js; then
+            echo "engine.js is out of date. Run 'npm run build' and commit the result."
+            git diff --stat -- engine.js
+            exit 1
+          fi
+          echo "committed bundle is current"
 
   deploy:
     # Only a green build gets published. The site reports eval numbers, so
@@ -78,7 +91,7 @@ jobs:
         with:
           node-version: "24"
       - run: npm install
-      - run: npm run build
+      - run: npm run build -- --stage
 
       - name: Configure Pages
         # enablement: true switches Pages on via the API if it is off, so this
@@ -89,7 +102,7 @@ jobs:
 
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: public
+          path: _site
 
       - id: deployment
         uses: actions/deploy-pages@v4
