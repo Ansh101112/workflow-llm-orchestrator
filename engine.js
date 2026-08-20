@@ -1,5 +1,283 @@
-function S(n){let e=Q(n);if(!e)throw new Error(`path must name a file: ${String(n)}`);return e}function Z(n){return n==null||n===""||n==="."?"":Q(n)}function Q(n){if(typeof n!="string"||!n.trim())throw new Error("path must be a non-empty string");let e=n.replace(/\\/g,"/");if(e.startsWith("/")||/^[a-zA-Z]:\//.test(e))throw new Error(`absolute paths are not allowed: ${n}`);let t=[];for(let r of e.split("/"))if(!(!r||r===".")){if(r===".."){if(!t.length)throw new Error(`path escapes the workspace sandbox: ${n}`);t.pop();continue}t.push(r)}return t.join("/")}var ue=4e3,x=class{files=new Map;constructor(e={}){for(let[t,r]of Object.entries(e))this.files.set(S(t),r)}async read(e){let t=S(e),r=this.files.get(t);if(r===void 0)throw new Error(`no such file: ${t}`);return r}async write(e,t){this.files.set(S(e),t)}async list(e){let t=Z(e),r=t?`${t}/`:"",s=new Set;for(let o of this.files.keys()){if(!o.startsWith(r))continue;let i=o.slice(r.length);i&&s.add(i.split("/")[0])}return[...s].sort()}async reset(e={}){this.files.clear();for(let[t,r]of Object.entries(e))this.files.set(S(t),r)}async snapshot(e=ue){return[...this.files.entries()].sort(([t],[r])=>t.localeCompare(r)).map(([t,r])=>({path:t,content:me(r,e)}))}};function me(n,e){return n.length>e?`${n.slice(0,e)}
-...[truncated]`:n}var N=class{name;promptTokens=0;completionTokens=0;calls=0;inner;maxRetries;constructor(e,t=2){this.inner=e,this.maxRetries=t,this.name=e.name}async complete(e,t){let r;for(let s=0;s<=this.maxRetries;s++)try{let o=await this.inner.complete(e,t);return this.calls++,this.promptTokens+=o.promptTokens,this.completionTokens+=o.completionTokens,o}catch(o){if(r=o,s===this.maxRetries)break;await new Promise(i=>setTimeout(i,250*2**s))}throw r}usage(){return{promptTokens:this.promptTokens,completionTokens:this.completionTokens,calls:this.calls}}};function _(n){let e=n.indexOf("{");if(e===-1)throw new SyntaxError("no JSON object found in response");let t=0,r=!1,s=!1;for(let o=e;o<n.length;o++){let i=n[o];if(s){s=!1;continue}if(i==="\\"){r&&(s=!0);continue}if(i==='"'){r=!r;continue}if(!r){if(i==="{")t++;else if(i==="}"&&(t--,t===0))return JSON.parse(n.slice(e,o+1))}}throw new SyntaxError("unbalanced JSON object in response")}var G=/\{\{\s*([A-Za-z0-9_]+)((?:\.[\w[\]]+)*)\s*\}\}/g;function R(n,e,t){let r=[],s=n;if(typeof s!="object"||s===null)return{ok:!1,errors:["plan must be a JSON object"]};if((typeof s.goal!="string"||!s.goal.trim())&&r.push("plan.goal must be a non-empty string"),!Array.isArray(s.steps)||s.steps.length===0)return{ok:!1,errors:[...r,"plan.steps must be a non-empty array"]};s.steps.length>t&&r.push(`plan has ${s.steps.length} steps; the limit is ${t}`);let o=[],i=new Set;s.steps.forEach((a,d)=>{let f=a,g=`steps[${d}]`;if(typeof f?.id!="string"||!f.id.trim()){r.push(`${g}.id must be a non-empty string`);return}if(i.has(f.id)){r.push(`${g}: duplicate step id "${f.id}"`);return}if(i.add(f.id),typeof f.tool!="string"){r.push(`${g}.tool must be a string`);return}if(!e.get(f.tool)){r.push(`${g}: unknown tool "${f.tool}". Use only: ${e.names().join(", ")}`);return}let h=f.args??{};if(typeof h!="object"||h===null||Array.isArray(h)){r.push(`${g}.args must be an object`);return}r.push(...e.validateArgs(f.tool,h).map(Y=>`${g}: ${Y}`));let y=Array.isArray(f.dependsOn)?f.dependsOn:[],k=fe(h),le=[...new Set([...y.filter(Y=>typeof Y=="string"),...k])];o.push({id:f.id,tool:f.tool,args:h,dependsOn:le,rationale:typeof f.rationale=="string"?f.rationale:void 0,expects:typeof f.expects=="string"?f.expects:void 0})});let p=new Set(o.map(a=>a.id));for(let a of o)for(let d of a.dependsOn)p.has(d)||r.push(`step "${a.id}" depends on "${d}", which is not a step id. Valid ids: ${[...p].join(", ")}`);let c=typeof s.finalStep=="string"?s.finalStep:o[o.length-1]?.id;(!c||!p.has(c))&&r.push(`plan.finalStep "${c}" is not one of the step ids`);let m=de(o);m&&r.push(`dependency cycle: ${m.join(" -> ")}. The plan must be a DAG.`);let l=o.map(a=>a.id).filter(a=>a!==c&&!ge(a,c,o));l.length&&r.push(`WARN steps [${l.join(", ")}] do not feed into finalStep "${c}"`);let u=r.filter(a=>!a.startsWith("WARN"));return{ok:u.length===0,errors:r,plan:u.length===0?{goal:String(s.goal??""),steps:o,finalStep:c}:void 0}}function fe(n){let e=new Set,t=r=>{if(typeof r=="string")for(let s of r.matchAll(G))e.add(s[1]);else Array.isArray(r)?r.forEach(t):r&&typeof r=="object"&&Object.values(r).forEach(t)};return t(n),[...e]}function de(n){let e=new Map(n.map(o=>[o.id,o])),t=new Map,r=[],s=o=>{if(t.get(o)===2)return null;if(t.get(o)===1)return[...r.slice(r.indexOf(o)),o];t.set(o,1),r.push(o);for(let i of e.get(o)?.dependsOn??[]){if(!e.has(i))continue;let p=s(i);if(p)return p}return r.pop(),t.set(o,2),null};for(let o of n){let i=s(o.id);if(i)return i}return null}function ge(n,e,t){let r=new Map(t.map(i=>[i.id,i])),s=new Set,o=i=>i===n?!0:s.has(i)?!1:(s.add(i),(r.get(i)?.dependsOn??[]).some(o));return o(e)}var j=`<<PLANNER>>
+// src/tools/workspace.ts
+function safePath(p) {
+  const rel = normalize(p);
+  if (!rel) throw new Error(`path must name a file: ${String(p)}`);
+  return rel;
+}
+function safeDir(p) {
+  if (p === void 0 || p === null || p === "" || p === ".") return "";
+  return normalize(p);
+}
+function normalize(p) {
+  if (typeof p !== "string" || !p.trim()) {
+    throw new Error("path must be a non-empty string");
+  }
+  const raw = p.replace(/\\/g, "/");
+  if (raw.startsWith("/") || /^[a-zA-Z]:\//.test(raw)) {
+    throw new Error(`absolute paths are not allowed: ${p}`);
+  }
+  const parts = [];
+  for (const seg of raw.split("/")) {
+    if (!seg || seg === ".") continue;
+    if (seg === "..") {
+      if (!parts.length) throw new Error(`path escapes the workspace sandbox: ${p}`);
+      parts.pop();
+      continue;
+    }
+    parts.push(seg);
+  }
+  return parts.join("/");
+}
+var DEFAULT_MAX_BYTES = 4e3;
+var MemoryWorkspace = class {
+  files = /* @__PURE__ */ new Map();
+  constructor(seed = {}) {
+    for (const [path, content] of Object.entries(seed)) this.files.set(safePath(path), content);
+  }
+  async read(path) {
+    const key = safePath(path);
+    const content = this.files.get(key);
+    if (content === void 0) throw new Error(`no such file: ${key}`);
+    return content;
+  }
+  async write(path, content) {
+    this.files.set(safePath(path), content);
+  }
+  async list(dir) {
+    const base = safeDir(dir);
+    const prefix = base ? `${base}/` : "";
+    const names = /* @__PURE__ */ new Set();
+    for (const key of this.files.keys()) {
+      if (!key.startsWith(prefix)) continue;
+      const rest = key.slice(prefix.length);
+      if (!rest) continue;
+      names.add(rest.split("/")[0]);
+    }
+    return [...names].sort();
+  }
+  async reset(seed = {}) {
+    this.files.clear();
+    for (const [path, content] of Object.entries(seed)) this.files.set(safePath(path), content);
+  }
+  async snapshot(maxBytes = DEFAULT_MAX_BYTES) {
+    return [...this.files.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([path, content]) => ({ path, content: truncate(content, maxBytes) }));
+  }
+};
+function truncate(content, maxBytes) {
+  return content.length > maxBytes ? `${content.slice(0, maxBytes)}
+...[truncated]` : content;
+}
+
+// src/llm/provider.ts
+var InstrumentedProvider = class {
+  name;
+  promptTokens = 0;
+  completionTokens = 0;
+  calls = 0;
+  inner;
+  maxRetries;
+  constructor(inner, maxRetries = 2) {
+    this.inner = inner;
+    this.maxRetries = maxRetries;
+    this.name = inner.name;
+  }
+  async complete(messages, opts) {
+    let lastErr;
+    for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
+      try {
+        const res = await this.inner.complete(messages, opts);
+        this.calls++;
+        this.promptTokens += res.promptTokens;
+        this.completionTokens += res.completionTokens;
+        return res;
+      } catch (err) {
+        lastErr = err;
+        if (attempt === this.maxRetries) break;
+        await new Promise((r) => setTimeout(r, 250 * 2 ** attempt));
+      }
+    }
+    throw lastErr;
+  }
+  usage() {
+    return {
+      promptTokens: this.promptTokens,
+      completionTokens: this.completionTokens,
+      calls: this.calls
+    };
+  }
+};
+function extractJSON(text) {
+  const start = text.indexOf("{");
+  if (start === -1) throw new SyntaxError("no JSON object found in response");
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (ch === "\\") {
+      if (inString) escaped = true;
+      continue;
+    }
+    if (ch === '"') {
+      inString = !inString;
+      continue;
+    }
+    if (inString) continue;
+    if (ch === "{") depth++;
+    else if (ch === "}") {
+      depth--;
+      if (depth === 0) return JSON.parse(text.slice(start, i + 1));
+    }
+  }
+  throw new SyntaxError("unbalanced JSON object in response");
+}
+
+// src/planner/schema.ts
+var REF_PATTERN = /\{\{\s*([A-Za-z0-9_]+)((?:\.[\w[\]]+)*)\s*\}\}/g;
+function validatePlan(raw, registry, maxSteps) {
+  const errors = [];
+  const obj = raw;
+  if (typeof obj !== "object" || obj === null) {
+    return { ok: false, errors: ["plan must be a JSON object"] };
+  }
+  if (typeof obj.goal !== "string" || !obj.goal.trim()) {
+    errors.push("plan.goal must be a non-empty string");
+  }
+  if (!Array.isArray(obj.steps) || obj.steps.length === 0) {
+    return { ok: false, errors: [...errors, "plan.steps must be a non-empty array"] };
+  }
+  if (obj.steps.length > maxSteps) {
+    errors.push(`plan has ${obj.steps.length} steps; the limit is ${maxSteps}`);
+  }
+  const steps = [];
+  const seen = /* @__PURE__ */ new Set();
+  obj.steps.forEach((s, i) => {
+    const step = s;
+    const where = `steps[${i}]`;
+    if (typeof step?.id !== "string" || !step.id.trim()) {
+      errors.push(`${where}.id must be a non-empty string`);
+      return;
+    }
+    if (seen.has(step.id)) {
+      errors.push(`${where}: duplicate step id "${step.id}"`);
+      return;
+    }
+    seen.add(step.id);
+    if (typeof step.tool !== "string") {
+      errors.push(`${where}.tool must be a string`);
+      return;
+    }
+    if (!registry.get(step.tool)) {
+      errors.push(
+        `${where}: unknown tool "${step.tool}". Use only: ${registry.names().join(", ")}`
+      );
+      return;
+    }
+    const args = step.args ?? {};
+    if (typeof args !== "object" || args === null || Array.isArray(args)) {
+      errors.push(`${where}.args must be an object`);
+      return;
+    }
+    errors.push(...registry.validateArgs(step.tool, args).map((e) => `${where}: ${e}`));
+    const declared = Array.isArray(step.dependsOn) ? step.dependsOn : [];
+    const derived = referencedSteps(args);
+    const dependsOn = [.../* @__PURE__ */ new Set([...declared.filter((d) => typeof d === "string"), ...derived])];
+    steps.push({
+      id: step.id,
+      tool: step.tool,
+      args,
+      dependsOn,
+      rationale: typeof step.rationale === "string" ? step.rationale : void 0,
+      expects: typeof step.expects === "string" ? step.expects : void 0
+    });
+  });
+  const ids = new Set(steps.map((s) => s.id));
+  for (const step of steps) {
+    for (const dep of step.dependsOn) {
+      if (!ids.has(dep)) {
+        errors.push(
+          `step "${step.id}" depends on "${dep}", which is not a step id. Valid ids: ${[...ids].join(", ")}`
+        );
+      }
+    }
+  }
+  const finalStep = typeof obj.finalStep === "string" ? obj.finalStep : steps[steps.length - 1]?.id;
+  if (!finalStep || !ids.has(finalStep)) {
+    errors.push(`plan.finalStep "${finalStep}" is not one of the step ids`);
+  }
+  const cycle = findCycle(steps);
+  if (cycle) {
+    errors.push(`dependency cycle: ${cycle.join(" -> ")}. The plan must be a DAG.`);
+  }
+  const unreachable = steps.map((s) => s.id).filter((id) => id !== finalStep && !contributesTo(id, finalStep, steps));
+  if (unreachable.length) {
+    errors.push(
+      `WARN steps [${unreachable.join(", ")}] do not feed into finalStep "${finalStep}"`
+    );
+  }
+  const fatal = errors.filter((e) => !e.startsWith("WARN"));
+  return {
+    ok: fatal.length === 0,
+    errors,
+    plan: fatal.length === 0 ? { goal: String(obj.goal ?? ""), steps, finalStep } : void 0
+  };
+}
+function referencedSteps(args) {
+  const found = /* @__PURE__ */ new Set();
+  const walk = (v) => {
+    if (typeof v === "string") {
+      for (const m of v.matchAll(REF_PATTERN)) found.add(m[1]);
+    } else if (Array.isArray(v)) {
+      v.forEach(walk);
+    } else if (v && typeof v === "object") {
+      Object.values(v).forEach(walk);
+    }
+  };
+  walk(args);
+  return [...found];
+}
+function findCycle(steps) {
+  const byId = new Map(steps.map((s) => [s.id, s]));
+  const state = /* @__PURE__ */ new Map();
+  const stack = [];
+  const visit = (id) => {
+    if (state.get(id) === 2) return null;
+    if (state.get(id) === 1) return [...stack.slice(stack.indexOf(id)), id];
+    state.set(id, 1);
+    stack.push(id);
+    for (const dep of byId.get(id)?.dependsOn ?? []) {
+      if (!byId.has(dep)) continue;
+      const cyc = visit(dep);
+      if (cyc) return cyc;
+    }
+    stack.pop();
+    state.set(id, 2);
+    return null;
+  };
+  for (const s of steps) {
+    const cyc = visit(s.id);
+    if (cyc) return cyc;
+  }
+  return null;
+}
+function contributesTo(id, target, steps) {
+  const byId = new Map(steps.map((s) => [s.id, s]));
+  const seen = /* @__PURE__ */ new Set();
+  const walk = (cur) => {
+    if (cur === id) return true;
+    if (seen.has(cur)) return false;
+    seen.add(cur);
+    return (byId.get(cur)?.dependsOn ?? []).some(walk);
+  };
+  return walk(target);
+}
+
+// src/planner/planner.ts
+var SYSTEM = `<<PLANNER>>
 You are a workflow planner. You do not execute anything. You emit a plan.
 
 Return ONE JSON object, no prose, no markdown fence:
@@ -29,15 +307,70 @@ Rules:
   model again; use them only for genuinely open-ended work.
 - Tools marked MUTATING have side effects. Never use one speculatively.
 - Keep the plan minimal. Every step must be necessary to reach the goal.
-- "expects" is checked by a verifier. Make it concrete and falsifiable.`,T=class{llm;registry;opts;constructor(e,t,r={}){this.llm=e,this.registry=t,this.opts=r}async plan(e,t){let r=this.opts.maxRepairs??2,s=this.opts.maxSteps??12,o=[{role:"system",content:this.opts.systemPrompt?.trim()||j},{role:"user",content:`AVAILABLE TOOLS:
+- "expects" is checked by a verifier. Make it concrete and falsifiable.`;
+var Planner = class {
+  llm;
+  registry;
+  opts;
+  constructor(llm, registry, opts = {}) {
+    this.llm = llm;
+    this.registry = registry;
+    this.opts = opts;
+  }
+  async plan(goal, log) {
+    const maxRepairs = this.opts.maxRepairs ?? 2;
+    const maxSteps = this.opts.maxSteps ?? 12;
+    const messages = [
+      { role: "system", content: this.opts.systemPrompt?.trim() || SYSTEM },
+      {
+        role: "user",
+        content: `AVAILABLE TOOLS:
 ${this.registry.describe()}
 
-GOAL: ${e}`}],i=[];for(let p=1;p<=r+1;p++){let c=await this.llm.complete(o,{json:!0,temperature:0}),m;try{m=_(c.text)}catch(u){i=[`response was not valid JSON: ${u.message}`],t?.("planner produced unparseable output",{attempt:p}),o.push({role:"assistant",content:c.text},{role:"user",content:`That was not parseable JSON. ${i[0]}
-Return only the JSON object.`});continue}let l=R(m,this.registry,s);if(i=l.errors,l.ok&&l.plan){let u=i.filter(a=>a.startsWith("WARN"));return u.length&&t?.("plan validated with warnings",{warnings:u}),{plan:l.plan,errors:u,attempts:p}}t?.("plan rejected by validator",{attempt:p,errors:i}),o.push({role:"assistant",content:c.text},{role:"user",content:`That plan is invalid:
-${i.map(u=>`- ${u}`).join(`
-`)}
+GOAL: ${goal}`
+      }
+    ];
+    let errors = [];
+    for (let attempt = 1; attempt <= maxRepairs + 1; attempt++) {
+      const res = await this.llm.complete(messages, { json: true, temperature: 0 });
+      let parsed;
+      try {
+        parsed = extractJSON(res.text);
+      } catch (err) {
+        errors = [`response was not valid JSON: ${err.message}`];
+        log?.("planner produced unparseable output", { attempt });
+        messages.push(
+          { role: "assistant", content: res.text },
+          { role: "user", content: `That was not parseable JSON. ${errors[0]}
+Return only the JSON object.` }
+        );
+        continue;
+      }
+      const result = validatePlan(parsed, this.registry, maxSteps);
+      errors = result.errors;
+      if (result.ok && result.plan) {
+        const warnings = errors.filter((e) => e.startsWith("WARN"));
+        if (warnings.length) log?.("plan validated with warnings", { warnings });
+        return { plan: result.plan, errors: warnings, attempts: attempt };
+      }
+      log?.("plan rejected by validator", { attempt, errors });
+      messages.push(
+        { role: "assistant", content: res.text },
+        {
+          role: "user",
+          content: `That plan is invalid:
+${errors.map((e) => `- ${e}`).join("\n")}
 
-Fix every issue and return the corrected JSON object only.`})}return{errors:i,attempts:r+1}}};var I=`<<VERIFIER>>
+Fix every issue and return the corrected JSON object only.`
+        }
+      );
+    }
+    return { errors, attempts: maxRepairs + 1 };
+  }
+};
+
+// src/verifier/verifier.ts
+var SYSTEM2 = `<<VERIFIER>>
 You are a strict verifier. You are given an expectation and an actual output.
 Decide whether the output satisfies the expectation.
 
@@ -46,11 +379,99 @@ Return ONE JSON object, no prose:
 
 Judge only what is in front of you. An output that is well-formed but answers a
 different question FAILS. An output that restates the task instead of doing it
-FAILS. Do not be charitable.`,E=class n{llm;mode;system;constructor(e,t="full",r){this.llm=e,this.mode=t,this.system=r?.trim()||I}static structural(e,t){if(e==null||e==="")return{passed:!1,reason:"output is empty",confidence:1};if(typeof e=="string"){let r=e.trim();if(!r)return{passed:!1,reason:"output is whitespace only",confidence:1};if(/^(error|exception|traceback)\b/i.test(r))return{passed:!1,reason:"output is an error message",confidence:.95};if(t&&/\b(number|numeric|count|sum|total|mean|average|price|amount)\b/i.test(t)&&!/-?\d/.test(r))return{passed:!1,reason:"expectation is numeric but output contains no digits",confidence:.9}}return null}async verifyStep(e,t){if(t.status!=="ok")return{passed:!1,reason:t.error??"step did not complete",confidence:1};if(this.mode==="off")return{passed:!0,reason:"verification disabled",confidence:0};let r=n.structural(t.output,e.expects);return r||(e.expects?this.mode==="structural"?{passed:!0,reason:"structural checks only; no judge was run",confidence:.3}:await this.judge(e.expects,t.output,`tool ${e.tool}`):{passed:!0,reason:"no expectation declared; output is non-empty",confidence:.5})}async verifyGoal(e,t){if(this.mode==="off")return{passed:!0,reason:"verification disabled",confidence:0};let r=n.structural(t,e);return r||(this.mode==="structural"?{passed:!0,reason:"structural checks only; no judge was run",confidence:.3}:await this.judge(`A correct, complete answer to: ${e}`,t,"final answer"))}async judge(e,t,r){let s=typeof t=="string"?t:JSON.stringify(t,null,2),o=await this.llm.complete([{role:"system",content:this.system},{role:"user",content:`CONTEXT: ${r}
-EXPECTATION: ${e}
+FAILS. Do not be charitable.`;
+var Verifier = class _Verifier {
+  llm;
+  mode;
+  system;
+  constructor(llm, mode = "full", systemPrompt) {
+    this.llm = llm;
+    this.mode = mode;
+    this.system = systemPrompt?.trim() || SYSTEM2;
+  }
+  // The cheap checks. Returns null if it can't tell either way,
+  // which means "keep going, ask the model".
+  static structural(output, expects) {
+    if (output === void 0 || output === null || output === "") {
+      return { passed: false, reason: "output is empty", confidence: 1 };
+    }
+    if (typeof output === "string") {
+      const t = output.trim();
+      if (!t) return { passed: false, reason: "output is whitespace only", confidence: 1 };
+      if (/^(error|exception|traceback)\b/i.test(t)) {
+        return { passed: false, reason: "output is an error message", confidence: 0.95 };
+      }
+      if (expects && /\b(number|numeric|count|sum|total|mean|average|price|amount)\b/i.test(expects) && !/-?\d/.test(t)) {
+        return { passed: false, reason: "expectation is numeric but output contains no digits", confidence: 0.9 };
+      }
+    }
+    return null;
+  }
+  async verifyStep(step, result) {
+    if (result.status !== "ok") {
+      return { passed: false, reason: result.error ?? "step did not complete", confidence: 1 };
+    }
+    if (this.mode === "off") {
+      return { passed: true, reason: "verification disabled", confidence: 0 };
+    }
+    const structural = _Verifier.structural(result.output, step.expects);
+    if (structural) return structural;
+    if (!step.expects) {
+      return { passed: true, reason: "no expectation declared; output is non-empty", confidence: 0.5 };
+    }
+    if (this.mode === "structural") {
+      return { passed: true, reason: "structural checks only; no judge was run", confidence: 0.3 };
+    }
+    return await this.judge(step.expects, result.output, `tool ${step.tool}`);
+  }
+  async verifyGoal(goal, answer) {
+    if (this.mode === "off") {
+      return { passed: true, reason: "verification disabled", confidence: 0 };
+    }
+    const structural = _Verifier.structural(answer, goal);
+    if (structural) return structural;
+    if (this.mode === "structural") {
+      return { passed: true, reason: "structural checks only; no judge was run", confidence: 0.3 };
+    }
+    return await this.judge(`A correct, complete answer to: ${goal}`, answer, "final answer");
+  }
+  async judge(expects, output, context) {
+    const rendered = typeof output === "string" ? output : JSON.stringify(output, null, 2);
+    const res = await this.llm.complete(
+      [
+        { role: "system", content: this.system },
+        {
+          role: "user",
+          content: `CONTEXT: ${context}
+EXPECTATION: ${expects}
 OUTPUT:
-${ye(s,4e3)}`}],{json:!0,temperature:0});try{let i=JSON.parse(o.text.slice(o.text.indexOf("{"),o.text.lastIndexOf("}")+1));return{passed:!!i.passed,reason:String(i.reason??"no reason given"),confidence:he(Number(i.confidence??.5))}}catch{return{passed:!0,reason:"verifier response unparseable; not treated as failure",confidence:.2}}}};function he(n){return Number.isFinite(n)?Math.min(1,Math.max(0,n)):.5}function ye(n,e){return n.length<=e?n:`${n.slice(0,e)}
-...[truncated ${n.length-e} chars]`}var V=`<<REPLANNER>>
+${truncate2(rendered, 4e3)}`
+        }
+      ],
+      { json: true, temperature: 0 }
+    );
+    try {
+      const parsed = JSON.parse(res.text.slice(res.text.indexOf("{"), res.text.lastIndexOf("}") + 1));
+      return {
+        passed: Boolean(parsed.passed),
+        reason: String(parsed.reason ?? "no reason given"),
+        confidence: clamp(Number(parsed.confidence ?? 0.5))
+      };
+    } catch {
+      return { passed: true, reason: "verifier response unparseable; not treated as failure", confidence: 0.2 };
+    }
+  }
+};
+function clamp(n) {
+  return Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0.5;
+}
+function truncate2(s, n) {
+  return s.length <= n ? s : `${s.slice(0, n)}
+...[truncated ${s.length - n} chars]`;
+}
+
+// src/replanner/replanner.ts
+var SYSTEM3 = `<<REPLANNER>>
 A workflow plan you produced did not work. You are given the goal, the plan, and
 exactly what went wrong.
 
@@ -62,20 +483,1417 @@ Rules:
 - Change what actually failed. If a tool was the wrong choice, choose a
   different tool -- do not re-issue the same call and hope.
 - If the failure was a missing intermediate step, insert it.
-- Do not restate the goal as an answer. Do not add unnecessary steps.`,P=class{llm;registry;maxSteps;system;constructor(e,t,r=12,s){this.llm=e,this.registry=t,this.maxSteps=r,this.system=s?.trim()||V}async replan(e,t,r,s){let o=t.steps.filter(a=>r.get(a.id)?.status==="ok"),i=t.steps.map(a=>({step:a,r:r.get(a.id)})).filter(({r:a})=>a&&(a.status!=="ok"||a.verdict?.passed===!1)),p=i.length?i.map(({step:a,r:d})=>d.status!=="ok"?`step "${a.id}" (${a.tool}) ${d.status}: ${d.error}`:`step "${a.id}" (${a.tool}) ran but failed verification: ${d.verdict?.reason}`).join("; "):s??"the final answer did not satisfy the goal",c=[`AVAILABLE TOOLS:
-${this.registry.describe()}`,`GOAL: ${e}`,`PREVIOUS PLAN:
-${JSON.stringify(t,null,2)}`,`ALREADY SUCCEEDED (keep these unchanged): ${o.length?o.map(a=>a.id).join(", "):"none"}`,`WHAT WENT WRONG: ${p}`,s?`GOAL-LEVEL VERDICT: ${s}`:""].filter(Boolean).join(`
+- Do not restate the goal as an answer. Do not add unnecessary steps.`;
+var Replanner = class {
+  llm;
+  registry;
+  maxSteps;
+  system;
+  constructor(llm, registry, maxSteps = 12, systemPrompt) {
+    this.llm = llm;
+    this.registry = registry;
+    this.maxSteps = maxSteps;
+    this.system = systemPrompt?.trim() || SYSTEM3;
+  }
+  async replan(goal, plan, results, goalFailure) {
+    const succeeded = plan.steps.filter((s) => results.get(s.id)?.status === "ok");
+    const problems = plan.steps.map((s) => ({ step: s, r: results.get(s.id) })).filter(({ r }) => r && (r.status !== "ok" || r.verdict?.passed === false));
+    const diagnosis = problems.length ? problems.map(({ step, r }) => r.status !== "ok" ? `step "${step.id}" (${step.tool}) ${r.status}: ${r.error}` : `step "${step.id}" (${step.tool}) ran but failed verification: ${r.verdict?.reason}`).join("; ") : goalFailure ?? "the final answer did not satisfy the goal";
+    const content = [
+      `AVAILABLE TOOLS:
+${this.registry.describe()}`,
+      `GOAL: ${goal}`,
+      `PREVIOUS PLAN:
+${JSON.stringify(plan, null, 2)}`,
+      `ALREADY SUCCEEDED (keep these unchanged): ${succeeded.length ? succeeded.map((s) => s.id).join(", ") : "none"}`,
+      `WHAT WENT WRONG: ${diagnosis}`,
+      goalFailure ? `GOAL-LEVEL VERDICT: ${goalFailure}` : ""
+    ].filter(Boolean).join("\n\n");
+    const res = await this.llm.complete(
+      [{ role: "system", content: this.system }, { role: "user", content }],
+      { json: true, temperature: 0 }
+    );
+    let parsed;
+    try {
+      parsed = extractJSON(res.text);
+    } catch (err) {
+      return { errors: [`replanner output was not JSON: ${err.message}`], diagnosis };
+    }
+    const validated = validatePlan(parsed, this.registry, this.maxSteps);
+    if (!validated.ok || !validated.plan) {
+      return { errors: validated.errors, diagnosis };
+    }
+    if (canonical(validated.plan) === canonical(plan)) {
+      return { errors: ["replanner returned an unchanged plan"], diagnosis };
+    }
+    return { plan: validated.plan, errors: validated.errors, diagnosis };
+  }
+};
+function canonical(plan) {
+  return JSON.stringify({
+    steps: plan.steps.map((s) => ({ id: s.id, tool: s.tool, args: s.args })).sort((a, b) => a.id.localeCompare(b.id)),
+    finalStep: plan.finalStep
+  });
+}
 
-`),m=await this.llm.complete([{role:"system",content:this.system},{role:"user",content:c}],{json:!0,temperature:0}),l;try{l=_(m.text)}catch(a){return{errors:[`replanner output was not JSON: ${a.message}`],diagnosis:p}}let u=R(l,this.registry,this.maxSteps);return!u.ok||!u.plan?{errors:u.errors,diagnosis:p}:ee(u.plan)===ee(t)?{errors:["replanner returned an unchanged plan"],diagnosis:p}:{plan:u.plan,errors:u.errors,diagnosis:p}}};function ee(n){return JSON.stringify({steps:n.steps.map(e=>({id:e.id,tool:e.tool,args:e.args})).sort((e,t)=>e.id.localeCompare(t.id)),finalStep:n.finalStep})}var w={fixtures:{files:{"data.csv":`item,qty
-widget,12
-gadget,7
-sprocket,23
-flange,4
-`,"notes.md":`The retro surfaced one theme. Deploys are slow because migrations run serially. Everything else was noise.
-`},http:{"https://example.com/user.json":'{"name": "Ada Lovelace", "role": "engineer", "id": 1815}'}},breakFirstAttempt:["What is the average of the numbers in data.csv"],tasks:[{id:"arith-percent",goal:"Calculate 17% of 4820",expect:{kind:"number",value:819.4,tolerance:.001},probes:["single-step planning","tool selection over llm_generate"]},{id:"http-json-path",goal:"Fetch https://example.com/user.json and report the field name",expect:{kind:"equals",value:"Ada Lovelace"},probes:["two-step dependency","cross-step data flow","path extraction"]},{id:"file-aggregate-write",goal:"Sum the numbers in data.csv and write the total to out.txt",expect:{kind:"matches",value:"wrote .* to out.txt"},sideEffect:{file:"out.txt",matches:"^46$"},probes:["three-step chain","mutating tool","typed reference passing"]},{id:"file-summarize",goal:"Summarize notes.md in one sentence",expect:{kind:"nonEmpty"},probes:["read-then-generate","llm tool as a plan node"]},{id:"replan-recovery",goal:"What is the average of the numbers in data.csv",expect:{kind:"number",value:11.5,tolerance:.001},expectReplans:1,probes:["verification catches a wrong-tool plan","replan recovers","budget respected"]}]};function te(n,e){switch(e.kind){case"number":{let t=typeof n=="number"?n:Number(String(n).match(/-?\d+(\.\d+)?/)?.[0]);if(!Number.isFinite(t))return{ok:!1,why:`expected a number, got ${JSON.stringify(n)}`};let r=Math.abs(t-Number(e.value))<=(e.tolerance??1e-9);return{ok:r,why:r?"numeric match":`expected ${e.value}, got ${t}`}}case"equals":{let t=String(n).trim()===String(e.value);return{ok:t,why:t?"exact match":`expected "${e.value}", got "${String(n).slice(0,80)}"`}}case"matches":{let t=new RegExp(String(e.value)).test(String(n));return{ok:t,why:t?"pattern match":`"${String(n).slice(0,80)}" does not match /${e.value}/`}}case"nonEmpty":{let t=n!=null&&String(n).trim().length>0;return{ok:t,why:t?"non-empty":"answer was empty"}}}}var b=["calculator","aggregate","json_extract","string_transform","http_get","read_file","list_files","write_file","llm_generate"],$=w.tasks.map(n=>n.id),C={id:"reference",name:"Reference",tagline:"Every stage on. The configuration the README describes.",provider:"mock",tools:[...b],maxReplans:2,maxSteps:12,maxStepRetries:2,maxPlanRepairs:2,stepTimeoutMs:3e4,concurrency:4,verifySteps:!0,verifierMode:"full",plannerSystemPrompt:"",verifierSystemPrompt:"",replannerSystemPrompt:"",tasks:[...$],customTasks:[],fixtures:[]},v=n=>({...C,...n,builtin:!0}),re=[v({id:"reference",name:"Reference",tagline:"Every stage on. The configuration the README describes.",claim:"The control. Plan is validated, every step is verified, failures get up to 2 repair cycles."}),v({id:"no-verifier",name:"No verifier",tagline:"Steps run, nothing checks whether the answer is right.",claim:"The interesting failure: a step that succeeds and is still wrong. Nothing throws, so the run reports success and hands back garbage. Compare its answer on replan-recovery against the reference.",verifySteps:!1,verifierMode:"off"}),v({id:"structural-only",name:"Structural checks only",tagline:"Cheap checks kept, the LLM judge removed.",claim:'The uncomfortable result. On this suite it also scores 5/5, at roughly a third of the LLM calls -- the goal text says "average of the numbers", the wrong answer contains no digits, and the free type check catches it before the judge is ever asked. The judge earns nothing here. That is a finding, not a bug, and it is the reason to run a harness instead of arguing.',verifierMode:"structural"}),v({id:"no-replan",name:"No repair budget",tagline:"Verification on, but a rejected plan is never fixed.",claim:'Isolates replanning from verification. This one still detects the bad plan -- it just cannot do anything about it, so it fails loudly instead of silently. That is the difference between this and "No verifier".',maxReplans:0}),v({id:"single-step",name:"Single step",tagline:"Plans capped at one step. No decomposition allowed.",claim:"A control for whether decomposition is doing any work. Anything needing a chain gets rejected by the validator before it runs.",maxSteps:1}),v({id:"serial",name:"Serial execution",tagline:"Identical to Reference, but one step at a time.",claim:"Correctness is unchanged, which is the half of the claim that matters. The wall-time half does not show up under the mock provider, where a tool call costs microseconds and there is nothing to overlap. Run it against openrouter, where a step costs a network round trip, to see the difference the DAG is actually for.",concurrency:1})];function F(n){let e=n??{},t=(l,u,a,d)=>{let f=Math.floor(Number(l));return Number.isFinite(f)?Math.min(a,Math.max(u,f)):d},r=(l,u,a)=>typeof l=="string"?l.slice(0,u):a,s=Array.isArray(e.tools)?b.filter(l=>e.tools.includes(l)):[...b],o=Array.isArray(e.tasks)?$.filter(l=>e.tasks.includes(l)):[...$],i=ve(e.customTasks),p=Re(e.fixtures),c=e.verifierMode,m=c==="off"||c==="structural"||c==="full"?c:"full";return{id:r(e.id,64,"custom").replace(/[^\w-]/g,"-")||"custom",name:r(e.name,60,"Untitled variant").trim()||"Untitled variant",tagline:r(e.tagline,160,""),builtin:!1,provider:e.provider==="openrouter"?"openrouter":"mock",model:r(e.model,80,"")||void 0,tools:s.length?s:[...b],maxReplans:t(e.maxReplans,0,5,2),maxSteps:t(e.maxSteps,1,24,12),maxStepRetries:t(e.maxStepRetries,0,4,2),maxPlanRepairs:t(e.maxPlanRepairs,0,4,2),stepTimeoutMs:t(e.stepTimeoutMs,500,3e4,3e4),concurrency:t(e.concurrency,1,8,4),verifySteps:e.verifySteps!==!1,verifierMode:m,plannerSystemPrompt:r(e.plannerSystemPrompt,8e3,""),verifierSystemPrompt:r(e.verifierSystemPrompt,8e3,""),replannerSystemPrompt:r(e.replannerSystemPrompt,8e3,""),tasks:o.length||i.length?o:[...$],customTasks:i,fixtures:p}}var we=12,ke=12,xe=2e4;function ve(n){if(!Array.isArray(n))return[];let e=new Set,t=[];for(let r of n.slice(0,we)){let s=r??{},o=typeof s.goal=="string"?s.goal.trim().slice(0,400):"";if(!o)continue;let i=(typeof s.id=="string"&&s.id.trim()?s.id:o).toLowerCase().slice(0,48).replace(/[^a-z0-9]+/g,"-").replace(/^-+|-+$/g,"");for(i||(i=`custom-${t.length+1}`);e.has(i)||$.includes(i);)i=`${i}-2`;e.add(i),t.push({id:i,goal:o,expect:be(s.expect),sideEffect:Se(s.sideEffect)})}return t}function be(n){let e=n??{},t=e.kind;if(t==="number"){let r=Number(e.value);return{kind:"number",value:Number.isFinite(r)?r:0,tolerance:Number.isFinite(Number(e.tolerance))?Math.abs(Number(e.tolerance)):.001}}return t==="equals"?{kind:"equals",value:String(e.value??"").slice(0,400)}:t==="matches"?{kind:"matches",value:ne(e.value)}:{kind:"nonEmpty"}}function Se(n){let e=n??{},t=typeof e.file=="string"?e.file.trim().slice(0,120):"";if(t)return{file:t,matches:ne(e.matches)}}function ne(n){let e=typeof n=="string"?n.slice(0,200):"";if(!e)return"(?!)";try{return new RegExp(e),e}catch{return"(?!)"}}function Re(n){if(!Array.isArray(n))return[];let e=[];for(let t of n.slice(0,ke)){let r=t??{},s=typeof r.path=="string"?r.path.trim().slice(0,120):"";s&&(s.startsWith("/")||s.includes("..")||/^[a-zA-Z]:/.test(s)||e.push({path:s,content:typeof r.content=="string"?r.content.slice(0,xe):""}))}return e}function B(n){let e=w.tasks.filter(r=>n.tasks.includes(r.id)),t=(n.customTasks??[]).map(r=>({id:r.id,goal:r.goal,expect:r.expect,sideEffect:r.sideEffect,probes:["custom task"]}));return[...e,...t]}function U(n){let e={...w.fixtures.files};for(let t of n.fixtures??[])e[t.path]=t.content;return e}var O=class{tools=new Map;register(e){if(this.tools.has(e.name))throw new Error(`duplicate tool registration: ${e.name}`);return this.tools.set(e.name,e),this}registerAll(e){for(let t of e)this.register(t);return this}get(e){return this.tools.get(e)}names(){return[...this.tools.keys()]}list(){return[...this.tools.values()]}describe(){return this.list().map(e=>{let t=Object.entries(e.parameters).map(([s,o])=>`${s}:${o.type}${o.required===!1?"?":""} -- ${o.description}`).join("; "),r=[e.mutating?"MUTATING":null,e.costHint&&e.costHint!=="free"?e.costHint.toUpperCase():null].filter(Boolean).join(",");return`- ${e.name}(${t||"no args"})${r?` [${r}]`:""}
-    ${e.description}`}).join(`
-`)}validateArgs(e,t){let r=this.get(e);if(!r)return[`unknown tool "${e}"; available: ${this.names().join(", ")}`];let s=[];for(let[o,i]of Object.entries(r.parameters)){let p=t[o];if(p==null){i.required!==!1&&s.push(`${e}: missing required arg "${o}"`);continue}typeof p=="string"&&/\{\{[\w.[\]]+\}\}/.test(p)||Te(p,i.type)||s.push(`${e}: arg "${o}" should be ${i.type}, got ${Ee(p)}`)}for(let o of Object.keys(t))o in r.parameters||s.push(`${e}: unknown arg "${o}"; expected one of ${Object.keys(r.parameters).join(", ")}`);return s}};function Te(n,e){switch(e){case"array":return Array.isArray(n);case"object":return typeof n=="object"&&n!==null&&!Array.isArray(n);case"number":return typeof n=="number"&&Number.isFinite(n);default:return typeof n===e}}function Ee(n){return Array.isArray(n)?"array":n===null?"null":typeof n}function H(n){let e=n.workspace;return[{name:"calculator",description:"Evaluate an arithmetic expression. Supports + - * / % ^ and parentheses.",costHint:"free",parameters:{expression:{type:"string",description:'e.g. "17 / 100 * 4820"'}},async run(t){return se(String(t.expression))}},{name:"aggregate",description:"Extract every number from a blob of text and reduce it (sum, mean, min, max, count).",costHint:"free",parameters:{text:{type:"string",description:"text or CSV containing numbers"},op:{type:"string",description:"sum | mean | min | max | count"}},async run(t){let r=String(t.text).match(/-?\d+(?:\.\d+)?/g)?.map(Number)??[];if(!r.length)throw new Error("no numbers found in text");switch(String(t.op)){case"sum":return r.reduce((s,o)=>s+o,0);case"mean":return r.reduce((s,o)=>s+o,0)/r.length;case"min":return Math.min(...r);case"max":return Math.max(...r);case"count":return r.length;default:throw new Error(`unsupported op "${t.op}"`)}}},{name:"json_extract",description:'Read a dotted path out of a JSON value, e.g. "user.address.city" or "items[0].id".',costHint:"free",parameters:{data:{type:"string",description:"JSON text, or a {{step}} reference to it"},path:{type:"string",description:"dotted path; empty string returns the whole value"}},async run(t){let r=t.data,s=typeof r=="string"?JSON.parse(r):r;return J(s,String(t.path??""))}},{name:"string_transform",description:"Transform text: upper, lower, trim, slug, wordcount, reverse.",costHint:"free",parameters:{text:{type:"string",description:"input text"},op:{type:"string",description:"upper | lower | trim | slug | wordcount | reverse"}},async run(t){let r=String(t.text);switch(String(t.op)){case"upper":return r.toUpperCase();case"lower":return r.toLowerCase();case"trim":return r.trim();case"slug":return r.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");case"wordcount":return r.trim().split(/\s+/).filter(Boolean).length;case"reverse":return[...r].reverse().join("");default:throw new Error(`unsupported op "${t.op}"`)}}},{name:"http_get",description:"HTTP GET a URL and return the response body as text.",costHint:"cheap",parameters:{url:{type:"string",description:"absolute http(s) URL"}},async run(t,r){let s=String(t.url),o=n.httpFixtures?.[s];if(o!==void 0)return r.log("http_get served from fixture",{url:s}),o;if(n.allowNetwork===!1)throw new Error(`network disabled and no fixture registered for ${s}`);let i=await fetch(s,{signal:r.signal});if(!i.ok)throw new Error(`GET ${s} -> ${i.status}`);return await i.text()}},{name:"read_file",description:"Read a UTF-8 file from the workspace.",costHint:"free",parameters:{path:{type:"string",description:"workspace-relative path"}},async run(t){return await e.read(String(t.path??""))}},{name:"list_files",description:"List files in a workspace directory.",costHint:"free",parameters:{path:{type:"string",description:"workspace-relative directory",required:!1}},async run(t){return await e.list(t.path??".")}},{name:"write_file",description:"Write UTF-8 text to a workspace file, creating parent directories.",mutating:!0,costHint:"free",parameters:{path:{type:"string",description:"workspace-relative path"},content:{type:"string",description:"text to write"}},async run(t){let r=typeof t.content=="string"?t.content:JSON.stringify(t.content);return await e.write(String(t.path??""),r),`wrote ${r.length} bytes to ${t.path}`}},{name:"llm_generate",description:"Ask the language model directly. Use only when no other tool fits -- summarising, rewriting, open-ended reasoning.",costHint:"expensive",parameters:{prompt:{type:"string",description:"a self-contained instruction"}},async run(t,r){return(await r.llm.complete([{role:"user",content:String(t.prompt)}],{temperature:.2,signal:r.signal})).text.trim()}}]}function J(n,e){if(!e)return n;let t=n;for(let r of e.split(".").flatMap(Pe)){if(t==null)throw new Error(`path "${e}" not found (stopped at "${r}")`);t=t[r]}if(t===void 0)throw new Error(`path "${e}" resolved to undefined`);return t}function Pe(n){let e=[],t=n.match(/^([^[]*)((?:\[\d+\])*)$/);if(!t)return[n];t[1]&&e.push(t[1]);for(let r of t[2].matchAll(/\[(\d+)\]/g))e.push(r[1]);return e}function se(n){let e=/\d+\.?\d*|[-+*/%^()]|\s+/y,t=[],r=0;for(;r<n.length;){e.lastIndex=r;let u=e.exec(n);if(!u)throw new Error(`unexpected token "${n[r]}" at position ${r} in: ${n}`);t.push(u[0]),r=e.lastIndex}if(!t.length)throw new Error(`cannot parse expression: ${n}`);let s={"+":1,"-":1,"*":2,"/":2,"%":2,"u-":3,"u+":3,"^":4},o=new Set(["^","u-","u+"]),i=new Set(["u-","u+"]),p=[],c=[],m=!1;for(let u of t){let a=u.trim();if(a)if(/^\d/.test(a))p.push(Number(a)),m=!0;else if(a==="(")c.push(a),m=!1;else if(a===")"){for(;c.length&&c[c.length-1]!=="(";)p.push(c.pop());if(!c.length)throw new Error(`unbalanced parentheses in: ${n}`);c.pop(),m=!0}else if(a in s){let d=!m&&(a==="-"||a==="+")?`u${a}`:a;for(;c.length;){let f=c[c.length-1];if(f==="(")break;let g=s[f]>s[d],h=s[f]===s[d]&&!o.has(d);if(!g&&!h)break;p.push(c.pop())}c.push(d),m=!1}else throw new Error(`unexpected token "${a}" in expression`)}for(;c.length;){let u=c.pop();if(u==="(")throw new Error(`unbalanced parentheses in: ${n}`);p.push(u)}let l=[];for(let u of p){if(typeof u=="number"){l.push(u);continue}if(i.has(u)){let f=l.pop();if(f===void 0)throw new Error(`malformed expression: ${n}`);l.push(u==="u-"?-f:f);continue}let a=l.pop(),d=l.pop();if(d===void 0||a===void 0)throw new Error(`malformed expression: ${n}`);switch(u){case"+":l.push(d+a);break;case"-":l.push(d-a);break;case"*":l.push(d*a);break;case"/":if(a===0)throw new Error("division by zero");l.push(d/a);break;case"%":if(a===0)throw new Error("modulo by zero");l.push(d%a);break;case"^":l.push(d**a);break}}if(l.length!==1)throw new Error(`malformed expression: ${n}`);return l[0]}var $e=/timeout|timed out|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up|rate.?limit|429|50[234]/i,M=class{registry;llm;opts;constructor(e,t,r={}){this.registry=e,this.llm=t,this.opts=r}async run(e,t){let r=Math.max(1,this.opts.concurrency??4),s=t?.results??new Map,o=t?.outputs??new Map,i=new Map(e.steps.map(m=>[m.id,m]));for(let m of s.keys())s.get(m)?.status==="ok"&&i.delete(m);let p=new Set,c=!1;for(;i.size||p.size;){let m=[...i.values()].filter(l=>l.dependsOn.every(u=>s.get(u)?.status==="ok"));if(!m.length&&!p.size){for(let l of i.values())s.set(l.id,{stepId:l.id,tool:l.tool,status:"skipped",error:`blocked by failed dependency (${l.dependsOn.join(", ")})`,attempts:0,ms:0});c=!0;break}for(let l of m.slice(0,r-p.size)){i.delete(l.id);let u=(async()=>{let a=await this.runStep(l,o);s.set(l.id,a),a.status==="ok"&&o.set(l.id,a.output)})().then(()=>{p.delete(u)});p.add(u)}p.size&&await Promise.race(p)}return c&&this.opts.emit?.({phase:"execute",level:"warn",msg:"execution halted: unsatisfiable dependencies"}),{results:s,outputs:o}}async runStep(e,t){let r=this.registry.get(e.tool),s=r.mutating?0:this.opts.maxStepRetries??2,o=performance.now(),i=0,p="";for(let c=0;c<=s;c++){i++;let m=new AbortController,l=setTimeout(()=>m.abort(),this.opts.stepTimeoutMs??3e4);try{let u=W(e.args,t);this.opts.emit?.({phase:"execute",level:"info",msg:`-> ${e.id} ${e.tool}`,data:u});let a=await r.run(u,{llm:this.llm,signal:m.signal,log:(d,f)=>this.opts.emit?.({phase:"execute",level:"info",msg:`   ${d}`,data:f})});return{stepId:e.id,tool:e.tool,status:"ok",output:a,attempts:i,ms:performance.now()-o}}catch(u){p=u instanceof Error?u.message:String(u);let a=$e.test(p)||m.signal.aborted;if(this.opts.emit?.({phase:"execute",level:"warn",msg:`   ${e.id} failed (${a?"transient":"semantic"}): ${p}`}),!a||c===s)break;await new Promise(d=>setTimeout(d,200*2**c))}finally{clearTimeout(l)}}return{stepId:e.id,tool:e.tool,status:"failed",error:p,attempts:i,ms:performance.now()-o}}};function W(n,e){if(typeof n=="string"){let t=n.match(/^\s*\{\{\s*([A-Za-z0-9_]+)((?:\.[\w[\]]+)*)\s*\}\}\s*$/);return t?oe(t[1],t[2],e):n.replace(G,(r,s,o)=>{let i=oe(s,o,e);return typeof i=="string"?i:JSON.stringify(i)})}return Array.isArray(n)?n.map(t=>W(t,e)):n&&typeof n=="object"?Object.fromEntries(Object.entries(n).map(([t,r])=>[t,W(r,e)])):n}function oe(n,e,t){if(!t.has(n))throw new Error(`reference {{${n}}} has no value: step "${n}" did not produce output`);let r=t.get(n);if(!e)return r;let s=e.replace(/^\./,""),o=typeof r=="string"?Oe(r):r;return J(o,s)}function Oe(n){try{return JSON.parse(n)}catch{return n}}var D=class{events=[];t0=performance.now();onEvent;constructor(e){this.onEvent=e}emit(e){let t={...e,t:Math.round(performance.now()-this.t0)};this.events.push(t),this.onEvent?.(t)}all(){return this.events}elapsed(){return performance.now()-this.t0}};var L=class{name="mock";planAttempts=new Map;script;constructor(e={}){this.script=e}async complete(e,t){let r=e.map(i=>i.content).join(`
-`),s=e[e.length-1]?.content??"",o;return r.includes("<<PLANNER>>")?o=this.plan(s,!1):r.includes("<<REPLANNER>>")?o=this.plan(s,!0):r.includes("<<VERIFIER>>")?o=this.verify(s):o=this.generate(s),{text:o,promptTokens:Math.ceil(r.length/4),completionTokens:Math.ceil(o.length/4)}}goalOf(e){return(e.match(/GOAL:\s*(.+)/)?.[1]??e).trim()}plan(e,t){let r=this.goalOf(e),s=this.script.plans?.[r];if(s&&!t)return JSON.stringify(s);let o=(this.planAttempts.get(r)??0)+1;this.planAttempts.set(r,o);let i=!t&&o===1&&(this.script.breakFirstAttempt??[]).includes(r);return JSON.stringify(this.derivePlan(r,i))}derivePlan(e,t){let r=e.toLowerCase(),s=[],o="s1",i=m=>e.match(m)?.[1],p=i(/(https?:\/\/\S+)/),c=i(/([\w.-]+\.(?:txt|csv|json|md))/);if(t)return{goal:e,steps:[{id:"s1",tool:"string_transform",args:{text:e,op:"upper"},dependsOn:[],expects:"the answer to the goal"}],finalStep:"s1"};if(p){s.push({id:"s1",tool:"http_get",args:{url:p},dependsOn:[],rationale:"goal names a URL"});let m=i(/field\s+"?([\w.]+)"?/)??i(/the\s+"?([\w.]+)"?\s+field/);m&&(s.push({id:"s2",tool:"json_extract",args:{data:"{{s1}}",path:m},dependsOn:["s1"],expects:`the value of ${m}`}),o="s2")}else if(c&&/\b(sum|total|average|mean|count)\b/.test(r)){s.push({id:"s1",tool:"read_file",args:{path:c},dependsOn:[]});let m=/\b(average|mean)\b/.test(r)?"mean":/\bcount\b/.test(r)?"count":"sum";if(s.push({id:"s2",tool:"aggregate",args:{text:"{{s1}}",op:m},dependsOn:["s1"],expects:`the ${m} of the numbers`}),o="s2",/write|save/.test(r)){let l=e.match(/(?:to|into)\s+([\w.-]+\.\w+)/)?.[1]??"out.txt";s.push({id:"s3",tool:"write_file",args:{path:l,content:"{{s2}}"},dependsOn:["s2"],expects:"confirmation the file was written"}),o="s3"}}else c?(s.push({id:"s1",tool:"read_file",args:{path:c},dependsOn:[]}),s.push({id:"s2",tool:"llm_generate",args:{prompt:`${e}
+// evals/suite.ts
+var SUITE = {
+  fixtures: {
+    files: {
+      "data.csv": "item,qty\nwidget,12\ngadget,7\nsprocket,23\nflange,4\n",
+      "notes.md": "The retro surfaced one theme. Deploys are slow because migrations run serially. Everything else was noise.\n"
+    },
+    http: {
+      "https://example.com/user.json": '{"name": "Ada Lovelace", "role": "engineer", "id": 1815}'
+    }
+  },
+  breakFirstAttempt: ["What is the average of the numbers in data.csv"],
+  tasks: [
+    {
+      id: "arith-percent",
+      goal: "Calculate 17% of 4820",
+      expect: { kind: "number", value: 819.4, tolerance: 1e-3 },
+      probes: ["single-step planning", "tool selection over llm_generate"]
+    },
+    {
+      id: "http-json-path",
+      goal: "Fetch https://example.com/user.json and report the field name",
+      expect: { kind: "equals", value: "Ada Lovelace" },
+      probes: ["two-step dependency", "cross-step data flow", "path extraction"]
+    },
+    {
+      id: "file-aggregate-write",
+      goal: "Sum the numbers in data.csv and write the total to out.txt",
+      expect: { kind: "matches", value: "wrote .* to out.txt" },
+      sideEffect: { file: "out.txt", matches: "^46$" },
+      probes: ["three-step chain", "mutating tool", "typed reference passing"]
+    },
+    {
+      id: "file-summarize",
+      goal: "Summarize notes.md in one sentence",
+      expect: { kind: "nonEmpty" },
+      probes: ["read-then-generate", "llm tool as a plan node"]
+    },
+    {
+      id: "replan-recovery",
+      goal: "What is the average of the numbers in data.csv",
+      expect: { kind: "number", value: 11.5, tolerance: 1e-3 },
+      expectReplans: 1,
+      probes: [
+        "verification catches a wrong-tool plan",
+        "replan recovers",
+        "budget respected"
+      ]
+    }
+  ]
+};
+function checkAnswer(answer, expect) {
+  switch (expect.kind) {
+    case "number": {
+      const n = typeof answer === "number" ? answer : Number(String(answer).match(/-?\d+(\.\d+)?/)?.[0]);
+      if (!Number.isFinite(n)) return { ok: false, why: `expected a number, got ${JSON.stringify(answer)}` };
+      const ok = Math.abs(n - Number(expect.value)) <= (expect.tolerance ?? 1e-9);
+      return { ok, why: ok ? "numeric match" : `expected ${expect.value}, got ${n}` };
+    }
+    case "equals": {
+      const ok = String(answer).trim() === String(expect.value);
+      return { ok, why: ok ? "exact match" : `expected "${expect.value}", got "${String(answer).slice(0, 80)}"` };
+    }
+    case "matches": {
+      const ok = new RegExp(String(expect.value)).test(String(answer));
+      return { ok, why: ok ? "pattern match" : `"${String(answer).slice(0, 80)}" does not match /${expect.value}/` };
+    }
+    case "nonEmpty": {
+      const ok = answer !== void 0 && answer !== null && String(answer).trim().length > 0;
+      return { ok, why: ok ? "non-empty" : "answer was empty" };
+    }
+  }
+}
+
+// evals/variants.ts
+var ALL_TOOLS = [
+  "calculator",
+  "aggregate",
+  "json_extract",
+  "string_transform",
+  "http_get",
+  "read_file",
+  "list_files",
+  "write_file",
+  "llm_generate"
+];
+var ALL_TASK_IDS = SUITE.tasks.map((t) => t.id);
+var DEFAULT_VARIANT = {
+  id: "reference",
+  name: "Reference",
+  tagline: "Every stage on. The configuration the README describes.",
+  provider: "mock",
+  tools: [...ALL_TOOLS],
+  maxReplans: 2,
+  maxSteps: 12,
+  maxStepRetries: 2,
+  maxPlanRepairs: 2,
+  stepTimeoutMs: 3e4,
+  concurrency: 4,
+  verifySteps: true,
+  verifierMode: "full",
+  plannerSystemPrompt: "",
+  verifierSystemPrompt: "",
+  replannerSystemPrompt: "",
+  tasks: [...ALL_TASK_IDS],
+  customTasks: [],
+  fixtures: []
+};
+var from = (over) => ({ ...DEFAULT_VARIANT, ...over, builtin: true });
+var BASELINES = [
+  from({
+    id: "reference",
+    name: "Reference",
+    tagline: "Every stage on. The configuration the README describes.",
+    claim: "The control. Plan is validated, every step is verified, failures get up to 2 repair cycles."
+  }),
+  from({
+    id: "no-verifier",
+    name: "No verifier",
+    tagline: "Steps run, nothing checks whether the answer is right.",
+    claim: "The interesting failure: a step that succeeds and is still wrong. Nothing throws, so the run reports success and hands back garbage. Compare its answer on replan-recovery against the reference.",
+    verifySteps: false,
+    verifierMode: "off"
+  }),
+  from({
+    id: "structural-only",
+    name: "Structural checks only",
+    tagline: "Cheap checks kept, the LLM judge removed.",
+    claim: 'The uncomfortable result. On this suite it also scores 5/5, at roughly a third of the LLM calls -- the goal text says "average of the numbers", the wrong answer contains no digits, and the free type check catches it before the judge is ever asked. The judge earns nothing here. That is a finding, not a bug, and it is the reason to run a harness instead of arguing.',
+    verifierMode: "structural"
+  }),
+  from({
+    id: "no-replan",
+    name: "No repair budget",
+    tagline: "Verification on, but a rejected plan is never fixed.",
+    claim: 'Isolates replanning from verification. This one still detects the bad plan -- it just cannot do anything about it, so it fails loudly instead of silently. That is the difference between this and "No verifier".',
+    maxReplans: 0
+  }),
+  from({
+    id: "single-step",
+    name: "Single step",
+    tagline: "Plans capped at one step. No decomposition allowed.",
+    claim: "A control for whether decomposition is doing any work. Anything needing a chain gets rejected by the validator before it runs.",
+    maxSteps: 1
+  }),
+  from({
+    id: "serial",
+    name: "Serial execution",
+    tagline: "Identical to Reference, but one step at a time.",
+    claim: "Correctness is unchanged, which is the half of the claim that matters. The wall-time half does not show up under the mock provider, where a tool call costs microseconds and there is nothing to overlap. Run it against openrouter, where a step costs a network round trip, to see the difference the DAG is actually for.",
+    concurrency: 1
+  })
+];
+function normalizeVariant(raw) {
+  const o = raw ?? {};
+  const int = (v, lo, hi, dflt) => {
+    const n = Math.floor(Number(v));
+    return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : dflt;
+  };
+  const str = (v, max, dflt) => typeof v === "string" ? v.slice(0, max) : dflt;
+  const tools = Array.isArray(o.tools) ? ALL_TOOLS.filter((t) => o.tools.includes(t)) : [...ALL_TOOLS];
+  const tasks = Array.isArray(o.tasks) ? ALL_TASK_IDS.filter((t) => o.tasks.includes(t)) : [...ALL_TASK_IDS];
+  const customTasks = normalizeCustomTasks(o.customTasks);
+  const fixtures = normalizeFixtures(o.fixtures);
+  const mode = o.verifierMode;
+  const verifierMode = mode === "off" || mode === "structural" || mode === "full" ? mode : "full";
+  return {
+    id: str(o.id, 64, "custom").replace(/[^\w-]/g, "-") || "custom",
+    name: str(o.name, 60, "Untitled variant").trim() || "Untitled variant",
+    tagline: str(o.tagline, 160, ""),
+    builtin: false,
+    provider: o.provider === "openrouter" ? "openrouter" : "mock",
+    model: str(o.model, 80, "") || void 0,
+    // A registry with no tools cannot produce any valid plan, which makes for a
+    // confusing run rather than an informative one.
+    tools: tools.length ? tools : [...ALL_TOOLS],
+    maxReplans: int(o.maxReplans, 0, 5, 2),
+    maxSteps: int(o.maxSteps, 1, 24, 12),
+    maxStepRetries: int(o.maxStepRetries, 0, 4, 2),
+    maxPlanRepairs: int(o.maxPlanRepairs, 0, 4, 2),
+    stepTimeoutMs: int(o.stepTimeoutMs, 500, 3e4, 3e4),
+    concurrency: int(o.concurrency, 1, 8, 4),
+    verifySteps: o.verifySteps !== false,
+    verifierMode,
+    plannerSystemPrompt: str(o.plannerSystemPrompt, 8e3, ""),
+    verifierSystemPrompt: str(o.verifierSystemPrompt, 8e3, ""),
+    replannerSystemPrompt: str(o.replannerSystemPrompt, 8e3, ""),
+    // A configuration with no shipped tasks is fine as long as it brought its
+    // own, so the fallback only applies when there is nothing to run at all.
+    tasks: tasks.length || customTasks.length ? tasks : [...ALL_TASK_IDS],
+    customTasks,
+    fixtures
+  };
+}
+var MAX_CUSTOM_TASKS = 12;
+var MAX_FIXTURES = 12;
+var MAX_FIXTURE_BYTES = 2e4;
+function normalizeCustomTasks(raw) {
+  if (!Array.isArray(raw)) return [];
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (const item of raw.slice(0, MAX_CUSTOM_TASKS)) {
+    const o = item ?? {};
+    const goal = typeof o.goal === "string" ? o.goal.trim().slice(0, 400) : "";
+    if (!goal) continue;
+    let id = (typeof o.id === "string" && o.id.trim() ? o.id : goal).toLowerCase().slice(0, 48).replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+    if (!id) id = `custom-${out.length + 1}`;
+    while (seen.has(id) || ALL_TASK_IDS.includes(id)) id = `${id}-2`;
+    seen.add(id);
+    out.push({ id, goal, expect: normalizeExpect(o.expect), sideEffect: normalizeSideEffect(o.sideEffect) });
+  }
+  return out;
+}
+function normalizeExpect(raw) {
+  const o = raw ?? {};
+  const kind = o.kind;
+  if (kind === "number") {
+    const value = Number(o.value);
+    return {
+      kind: "number",
+      value: Number.isFinite(value) ? value : 0,
+      tolerance: Number.isFinite(Number(o.tolerance)) ? Math.abs(Number(o.tolerance)) : 1e-3
+    };
+  }
+  if (kind === "equals") return { kind: "equals", value: String(o.value ?? "").slice(0, 400) };
+  if (kind === "matches") return { kind: "matches", value: safePattern(o.value) };
+  return { kind: "nonEmpty" };
+}
+function normalizeSideEffect(raw) {
+  const o = raw ?? {};
+  const file = typeof o.file === "string" ? o.file.trim().slice(0, 120) : "";
+  if (!file) return void 0;
+  return { file, matches: safePattern(o.matches) };
+}
+function safePattern(raw) {
+  const src = typeof raw === "string" ? raw.slice(0, 200) : "";
+  if (!src) return "(?!)";
+  try {
+    new RegExp(src);
+    return src;
+  } catch {
+    return "(?!)";
+  }
+}
+function normalizeFixtures(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const item of raw.slice(0, MAX_FIXTURES)) {
+    const o = item ?? {};
+    const path = typeof o.path === "string" ? o.path.trim().slice(0, 120) : "";
+    if (!path) continue;
+    if (path.startsWith("/") || path.includes("..") || /^[a-zA-Z]:/.test(path)) continue;
+    out.push({ path, content: typeof o.content === "string" ? o.content.slice(0, MAX_FIXTURE_BYTES) : "" });
+  }
+  return out;
+}
+function tasksFor(variant) {
+  const shipped = SUITE.tasks.filter((t) => variant.tasks.includes(t.id));
+  const custom = (variant.customTasks ?? []).map((c) => ({
+    id: c.id,
+    goal: c.goal,
+    expect: c.expect,
+    sideEffect: c.sideEffect,
+    probes: ["custom task"]
+  }));
+  return [...shipped, ...custom];
+}
+function fixturesFor(variant) {
+  const files = { ...SUITE.fixtures.files };
+  for (const f of variant.fixtures ?? []) files[f.path] = f.content;
+  return files;
+}
+
+// src/registry/toolRegistry.ts
+var ToolRegistry = class {
+  tools = /* @__PURE__ */ new Map();
+  register(tool) {
+    if (this.tools.has(tool.name)) {
+      throw new Error(`duplicate tool registration: ${tool.name}`);
+    }
+    this.tools.set(tool.name, tool);
+    return this;
+  }
+  registerAll(tools) {
+    for (const t of tools) this.register(t);
+    return this;
+  }
+  get(name) {
+    return this.tools.get(name);
+  }
+  names() {
+    return [...this.tools.keys()];
+  }
+  list() {
+    return [...this.tools.values()];
+  }
+  // Builds the tool list for the planner prompt.
+  // Kept short on purpose: this text is sent again on every single planning
+  // call, so extra words here cost tokens every time.
+  describe() {
+    return this.list().map((t) => {
+      const params = Object.entries(t.parameters).map(([k, p]) => `${k}:${p.type}${p.required === false ? "?" : ""} -- ${p.description}`).join("; ");
+      const flags = [
+        t.mutating ? "MUTATING" : null,
+        t.costHint && t.costHint !== "free" ? t.costHint.toUpperCase() : null
+      ].filter(Boolean).join(",");
+      return `- ${t.name}(${params || "no args"})${flags ? ` [${flags}]` : ""}
+    ${t.description}`;
+    }).join("\n");
+  }
+  // Returns a list of problems in plain English. Empty list = args are fine.
+  validateArgs(toolName, args) {
+    const tool = this.get(toolName);
+    if (!tool) return [`unknown tool "${toolName}"; available: ${this.names().join(", ")}`];
+    const problems = [];
+    for (const [key, spec] of Object.entries(tool.parameters)) {
+      const val = args[key];
+      if (val === void 0 || val === null) {
+        if (spec.required !== false) problems.push(`${toolName}: missing required arg "${key}"`);
+        continue;
+      }
+      if (typeof val === "string" && /\{\{[\w.[\]]+\}\}/.test(val)) continue;
+      if (!matchesType(val, spec.type)) {
+        problems.push(`${toolName}: arg "${key}" should be ${spec.type}, got ${typeName(val)}`);
+      }
+    }
+    for (const key of Object.keys(args)) {
+      if (!(key in tool.parameters)) {
+        problems.push(
+          `${toolName}: unknown arg "${key}"; expected one of ${Object.keys(tool.parameters).join(", ")}`
+        );
+      }
+    }
+    return problems;
+  }
+};
+function matchesType(val, type) {
+  switch (type) {
+    case "array":
+      return Array.isArray(val);
+    case "object":
+      return typeof val === "object" && val !== null && !Array.isArray(val);
+    case "number":
+      return typeof val === "number" && Number.isFinite(val);
+    default:
+      return typeof val === type;
+  }
+}
+function typeName(val) {
+  return Array.isArray(val) ? "array" : val === null ? "null" : typeof val;
+}
+
+// src/tools/builtins.ts
+function builtinTools(opts) {
+  const ws = opts.workspace;
+  return [
+    {
+      name: "calculator",
+      description: "Evaluate an arithmetic expression. Supports + - * / % ^ and parentheses.",
+      costHint: "free",
+      parameters: {
+        expression: { type: "string", description: 'e.g. "17 / 100 * 4820"' }
+      },
+      async run(args) {
+        return evalExpression(String(args.expression));
+      }
+    },
+    {
+      name: "aggregate",
+      description: "Extract every number from a blob of text and reduce it (sum, mean, min, max, count).",
+      costHint: "free",
+      parameters: {
+        text: { type: "string", description: "text or CSV containing numbers" },
+        op: { type: "string", description: "sum | mean | min | max | count" }
+      },
+      async run(args) {
+        const nums = String(args.text).match(/-?\d+(?:\.\d+)?/g)?.map(Number) ?? [];
+        if (!nums.length) throw new Error("no numbers found in text");
+        switch (String(args.op)) {
+          case "sum":
+            return nums.reduce((a, b) => a + b, 0);
+          case "mean":
+            return nums.reduce((a, b) => a + b, 0) / nums.length;
+          case "min":
+            return Math.min(...nums);
+          case "max":
+            return Math.max(...nums);
+          case "count":
+            return nums.length;
+          default:
+            throw new Error(`unsupported op "${args.op}"`);
+        }
+      }
+    },
+    {
+      name: "json_extract",
+      description: 'Read a dotted path out of a JSON value, e.g. "user.address.city" or "items[0].id".',
+      costHint: "free",
+      parameters: {
+        data: { type: "string", description: "JSON text, or a {{step}} reference to it" },
+        path: { type: "string", description: "dotted path; empty string returns the whole value" }
+      },
+      async run(args) {
+        const raw = args.data;
+        const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+        return getPath(parsed, String(args.path ?? ""));
+      }
+    },
+    {
+      name: "string_transform",
+      description: "Transform text: upper, lower, trim, slug, wordcount, reverse.",
+      costHint: "free",
+      parameters: {
+        text: { type: "string", description: "input text" },
+        op: { type: "string", description: "upper | lower | trim | slug | wordcount | reverse" }
+      },
+      async run(args) {
+        const t = String(args.text);
+        switch (String(args.op)) {
+          case "upper":
+            return t.toUpperCase();
+          case "lower":
+            return t.toLowerCase();
+          case "trim":
+            return t.trim();
+          case "slug":
+            return t.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+          case "wordcount":
+            return t.trim().split(/\s+/).filter(Boolean).length;
+          case "reverse":
+            return [...t].reverse().join("");
+          default:
+            throw new Error(`unsupported op "${args.op}"`);
+        }
+      }
+    },
+    {
+      name: "http_get",
+      description: "HTTP GET a URL and return the response body as text.",
+      costHint: "cheap",
+      parameters: { url: { type: "string", description: "absolute http(s) URL" } },
+      async run(args, ctx) {
+        const url = String(args.url);
+        const fixture = opts.httpFixtures?.[url];
+        if (fixture !== void 0) {
+          ctx.log("http_get served from fixture", { url });
+          return fixture;
+        }
+        if (opts.allowNetwork === false) {
+          throw new Error(`network disabled and no fixture registered for ${url}`);
+        }
+        const res = await fetch(url, { signal: ctx.signal });
+        if (!res.ok) throw new Error(`GET ${url} -> ${res.status}`);
+        return await res.text();
+      }
+    },
+    {
+      name: "read_file",
+      description: "Read a UTF-8 file from the workspace.",
+      costHint: "free",
+      parameters: { path: { type: "string", description: "workspace-relative path" } },
+      async run(args) {
+        return await ws.read(String(args.path ?? ""));
+      }
+    },
+    {
+      name: "list_files",
+      description: "List files in a workspace directory.",
+      costHint: "free",
+      parameters: {
+        path: { type: "string", description: "workspace-relative directory", required: false }
+      },
+      async run(args) {
+        return await ws.list(args.path ?? ".");
+      }
+    },
+    {
+      name: "write_file",
+      description: "Write UTF-8 text to a workspace file, creating parent directories.",
+      mutating: true,
+      costHint: "free",
+      parameters: {
+        path: { type: "string", description: "workspace-relative path" },
+        content: { type: "string", description: "text to write" }
+      },
+      async run(args) {
+        const content = typeof args.content === "string" ? args.content : JSON.stringify(args.content);
+        await ws.write(String(args.path ?? ""), content);
+        return `wrote ${content.length} bytes to ${args.path}`;
+      }
+    },
+    {
+      name: "llm_generate",
+      description: "Ask the language model directly. Use only when no other tool fits -- summarising, rewriting, open-ended reasoning.",
+      costHint: "expensive",
+      parameters: {
+        prompt: { type: "string", description: "a self-contained instruction" }
+      },
+      async run(args, ctx) {
+        const res = await ctx.llm.complete(
+          [{ role: "user", content: String(args.prompt) }],
+          { temperature: 0.2, signal: ctx.signal }
+        );
+        return res.text.trim();
+      }
+    }
+  ];
+}
+function getPath(obj, path) {
+  if (!path) return obj;
+  let cur = obj;
+  for (const key of path.split(".").flatMap(splitIndexes)) {
+    if (cur === null || cur === void 0) {
+      throw new Error(`path "${path}" not found (stopped at "${key}")`);
+    }
+    cur = cur[key];
+  }
+  if (cur === void 0) throw new Error(`path "${path}" resolved to undefined`);
+  return cur;
+}
+function splitIndexes(seg) {
+  const parts = [];
+  const m = seg.match(/^([^[]*)((?:\[\d+\])*)$/);
+  if (!m) return [seg];
+  if (m[1]) parts.push(m[1]);
+  for (const idx of m[2].matchAll(/\[(\d+)\]/g)) parts.push(idx[1]);
+  return parts;
+}
+function evalExpression(expr) {
+  const scanner = /\d+\.?\d*|[-+*/%^()]|\s+/y;
+  const tokens = [];
+  let pos = 0;
+  while (pos < expr.length) {
+    scanner.lastIndex = pos;
+    const m = scanner.exec(expr);
+    if (!m) throw new Error(`unexpected token "${expr[pos]}" at position ${pos} in: ${expr}`);
+    tokens.push(m[0]);
+    pos = scanner.lastIndex;
+  }
+  if (!tokens.length) throw new Error(`cannot parse expression: ${expr}`);
+  const prec = {
+    "+": 1,
+    "-": 1,
+    "*": 2,
+    "/": 2,
+    "%": 2,
+    "u-": 3,
+    "u+": 3,
+    "^": 4
+  };
+  const rightAssoc = /* @__PURE__ */ new Set(["^", "u-", "u+"]);
+  const unary = /* @__PURE__ */ new Set(["u-", "u+"]);
+  const out = [];
+  const ops = [];
+  let prevWasValue = false;
+  for (const raw of tokens) {
+    const t = raw.trim();
+    if (!t) continue;
+    if (/^\d/.test(t)) {
+      out.push(Number(t));
+      prevWasValue = true;
+    } else if (t === "(") {
+      ops.push(t);
+      prevWasValue = false;
+    } else if (t === ")") {
+      while (ops.length && ops[ops.length - 1] !== "(") out.push(ops.pop());
+      if (!ops.length) throw new Error(`unbalanced parentheses in: ${expr}`);
+      ops.pop();
+      prevWasValue = true;
+    } else if (t in prec) {
+      const op = !prevWasValue && (t === "-" || t === "+") ? `u${t}` : t;
+      while (ops.length) {
+        const top = ops[ops.length - 1];
+        if (top === "(") break;
+        const higher = prec[top] > prec[op];
+        const equal = prec[top] === prec[op] && !rightAssoc.has(op);
+        if (!higher && !equal) break;
+        out.push(ops.pop());
+      }
+      ops.push(op);
+      prevWasValue = false;
+    } else {
+      throw new Error(`unexpected token "${t}" in expression`);
+    }
+  }
+  while (ops.length) {
+    const op = ops.pop();
+    if (op === "(") throw new Error(`unbalanced parentheses in: ${expr}`);
+    out.push(op);
+  }
+  const stack = [];
+  for (const tok of out) {
+    if (typeof tok === "number") {
+      stack.push(tok);
+      continue;
+    }
+    if (unary.has(tok)) {
+      const x = stack.pop();
+      if (x === void 0) throw new Error(`malformed expression: ${expr}`);
+      stack.push(tok === "u-" ? -x : x);
+      continue;
+    }
+    const b = stack.pop();
+    const a = stack.pop();
+    if (a === void 0 || b === void 0) throw new Error(`malformed expression: ${expr}`);
+    switch (tok) {
+      case "+":
+        stack.push(a + b);
+        break;
+      case "-":
+        stack.push(a - b);
+        break;
+      case "*":
+        stack.push(a * b);
+        break;
+      case "/":
+        if (b === 0) throw new Error("division by zero");
+        stack.push(a / b);
+        break;
+      case "%":
+        if (b === 0) throw new Error("modulo by zero");
+        stack.push(a % b);
+        break;
+      case "^":
+        stack.push(a ** b);
+        break;
+    }
+  }
+  if (stack.length !== 1) throw new Error(`malformed expression: ${expr}`);
+  return stack[0];
+}
+
+// src/executor/executor.ts
+var TRANSIENT = /timeout|timed out|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up|rate.?limit|429|50[234]/i;
+var Executor = class {
+  registry;
+  llm;
+  opts;
+  constructor(registry, llm, opts = {}) {
+    this.registry = registry;
+    this.llm = llm;
+    this.opts = opts;
+  }
+  async run(plan, state) {
+    const concurrency = Math.max(1, this.opts.concurrency ?? 4);
+    const results = state?.results ?? /* @__PURE__ */ new Map();
+    const outputs = state?.outputs ?? /* @__PURE__ */ new Map();
+    const pending = new Map(plan.steps.map((s) => [s.id, s]));
+    for (const id of results.keys()) {
+      if (results.get(id)?.status === "ok") pending.delete(id);
+    }
+    const running = /* @__PURE__ */ new Set();
+    let blocked = false;
+    while (pending.size || running.size) {
+      const ready = [...pending.values()].filter(
+        (s) => s.dependsOn.every((d) => results.get(d)?.status === "ok")
+      );
+      if (!ready.length && !running.size) {
+        for (const step of pending.values()) {
+          results.set(step.id, {
+            stepId: step.id,
+            tool: step.tool,
+            status: "skipped",
+            error: `blocked by failed dependency (${step.dependsOn.join(", ")})`,
+            attempts: 0,
+            ms: 0
+          });
+        }
+        blocked = true;
+        break;
+      }
+      for (const step of ready.slice(0, concurrency - running.size)) {
+        pending.delete(step.id);
+        const task = (async () => {
+          const res = await this.runStep(step, outputs);
+          results.set(step.id, res);
+          if (res.status === "ok") outputs.set(step.id, res.output);
+        })().then(() => {
+          running.delete(task);
+        });
+        running.add(task);
+      }
+      if (running.size) await Promise.race(running);
+    }
+    if (blocked) this.opts.emit?.({ phase: "execute", level: "warn", msg: "execution halted: unsatisfiable dependencies" });
+    return { results, outputs };
+  }
+  async runStep(step, outputs) {
+    const tool = this.registry.get(step.tool);
+    const maxRetries = tool.mutating ? 0 : this.opts.maxStepRetries ?? 2;
+    const started = performance.now();
+    let attempts = 0;
+    let lastError = "";
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      attempts++;
+      const controller = new AbortController();
+      const timeout = setTimeout(
+        () => controller.abort(),
+        this.opts.stepTimeoutMs ?? 3e4
+      );
+      try {
+        const args = resolveRefs(step.args, outputs);
+        this.opts.emit?.({ phase: "execute", level: "info", msg: `-> ${step.id} ${step.tool}`, data: args });
+        const output = await tool.run(args, {
+          llm: this.llm,
+          signal: controller.signal,
+          log: (msg, data) => this.opts.emit?.({ phase: "execute", level: "info", msg: `   ${msg}`, data })
+        });
+        return {
+          stepId: step.id,
+          tool: step.tool,
+          status: "ok",
+          output,
+          attempts,
+          ms: performance.now() - started
+        };
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : String(err);
+        const transient = TRANSIENT.test(lastError) || controller.signal.aborted;
+        this.opts.emit?.({
+          phase: "execute",
+          level: "warn",
+          msg: `   ${step.id} failed (${transient ? "transient" : "semantic"}): ${lastError}`
+        });
+        if (!transient || attempt === maxRetries) break;
+        await new Promise((r) => setTimeout(r, 200 * 2 ** attempt));
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+    return {
+      stepId: step.id,
+      tool: step.tool,
+      status: "failed",
+      error: lastError,
+      attempts,
+      ms: performance.now() - started
+    };
+  }
+};
+function resolveRefs(value, outputs) {
+  if (typeof value === "string") {
+    const whole = value.match(/^\s*\{\{\s*([A-Za-z0-9_]+)((?:\.[\w[\]]+)*)\s*\}\}\s*$/);
+    if (whole) return lookup(whole[1], whole[2], outputs);
+    return value.replace(REF_PATTERN, (_m, id, path) => {
+      const v = lookup(id, path, outputs);
+      return typeof v === "string" ? v : JSON.stringify(v);
+    });
+  }
+  if (Array.isArray(value)) return value.map((v) => resolveRefs(v, outputs));
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value).map(([k, v]) => [k, resolveRefs(v, outputs)])
+    );
+  }
+  return value;
+}
+function lookup(id, path, outputs) {
+  if (!outputs.has(id)) throw new Error(`reference {{${id}}} has no value: step "${id}" did not produce output`);
+  const base = outputs.get(id);
+  if (!path) return base;
+  const clean = path.replace(/^\./, "");
+  const target = typeof base === "string" ? tryParse(base) : base;
+  return getPath(target, clean);
+}
+function tryParse(s) {
+  try {
+    return JSON.parse(s);
+  } catch {
+    return s;
+  }
+}
+
+// src/observability/trace.ts
+var Tracer = class {
+  events = [];
+  t0 = performance.now();
+  onEvent;
+  constructor(onEvent) {
+    this.onEvent = onEvent;
+  }
+  emit(e) {
+    const full = { ...e, t: Math.round(performance.now() - this.t0) };
+    this.events.push(full);
+    this.onEvent?.(full);
+  }
+  all() {
+    return this.events;
+  }
+  elapsed() {
+    return performance.now() - this.t0;
+  }
+};
+
+// src/llm/mock.ts
+var MockProvider = class {
+  name = "mock";
+  planAttempts = /* @__PURE__ */ new Map();
+  script;
+  constructor(script = {}) {
+    this.script = script;
+  }
+  async complete(messages, _opts) {
+    const joined = messages.map((m) => m.content).join("\n");
+    const last = messages[messages.length - 1]?.content ?? "";
+    let text;
+    if (joined.includes("<<PLANNER>>")) text = this.plan(last, false);
+    else if (joined.includes("<<REPLANNER>>")) text = this.plan(last, true);
+    else if (joined.includes("<<VERIFIER>>")) text = this.verify(last);
+    else text = this.generate(last);
+    return {
+      text,
+      // Rough char/4 estimate. Enough to compare runs; not a billing source.
+      promptTokens: Math.ceil(joined.length / 4),
+      completionTokens: Math.ceil(text.length / 4)
+    };
+  }
+  goalOf(prompt) {
+    const m = prompt.match(/GOAL:\s*(.+)/);
+    return (m?.[1] ?? prompt).trim();
+  }
+  plan(prompt, isReplan) {
+    const goal = this.goalOf(prompt);
+    const scripted = this.script.plans?.[goal];
+    if (scripted && !isReplan) return JSON.stringify(scripted);
+    const n = (this.planAttempts.get(goal) ?? 0) + 1;
+    this.planAttempts.set(goal, n);
+    const shouldBreak = !isReplan && n === 1 && (this.script.breakFirstAttempt ?? []).includes(goal);
+    return JSON.stringify(this.derivePlan(goal, shouldBreak));
+  }
+  // Picks a plan by looking for keywords in the goal.
+  // Very crude on purpose -- a real model handles this properly. All this
+  // needs to do is produce valid plans so the engine has something to run.
+  derivePlan(goal, broken) {
+    const g = goal.toLowerCase();
+    const steps = [];
+    let final = "s1";
+    const num = (re) => goal.match(re)?.[1];
+    const url = num(/(https?:\/\/\S+)/);
+    const file = num(/([\w.-]+\.(?:txt|csv|json|md))/);
+    if (broken) {
+      return {
+        goal,
+        steps: [
+          { id: "s1", tool: "string_transform", args: { text: goal, op: "upper" }, dependsOn: [], expects: "the answer to the goal" }
+        ],
+        finalStep: "s1"
+      };
+    }
+    if (url) {
+      steps.push({ id: "s1", tool: "http_get", args: { url }, dependsOn: [], rationale: "goal names a URL" });
+      const field = num(/field\s+"?([\w.]+)"?/) ?? num(/the\s+"?([\w.]+)"?\s+field/);
+      if (field) {
+        steps.push({ id: "s2", tool: "json_extract", args: { data: "{{s1}}", path: field }, dependsOn: ["s1"], expects: `the value of ${field}` });
+        final = "s2";
+      }
+    } else if (file && /\b(sum|total|average|mean|count)\b/.test(g)) {
+      steps.push({ id: "s1", tool: "read_file", args: { path: file }, dependsOn: [] });
+      const op = /\b(average|mean)\b/.test(g) ? "mean" : /\bcount\b/.test(g) ? "count" : "sum";
+      steps.push({ id: "s2", tool: "aggregate", args: { text: "{{s1}}", op }, dependsOn: ["s1"], expects: `the ${op} of the numbers` });
+      final = "s2";
+      if (/write|save/.test(g)) {
+        const out = goal.match(/(?:to|into)\s+([\w.-]+\.\w+)/)?.[1] ?? "out.txt";
+        steps.push({ id: "s3", tool: "write_file", args: { path: out, content: "{{s2}}" }, dependsOn: ["s2"], expects: "confirmation the file was written" });
+        final = "s3";
+      }
+    } else if (file) {
+      steps.push({ id: "s1", tool: "read_file", args: { path: file }, dependsOn: [] });
+      steps.push({ id: "s2", tool: "llm_generate", args: { prompt: `${goal}
 
 CONTENT:
-{{s1}}`},dependsOn:["s1"],expects:"a direct answer to the goal"}),o="s2"):/[\d)]\s*[-+*/%]|percent|% of|calculate|compute/.test(r)?s.push({id:"s1",tool:"calculator",args:{expression:Me(e)},dependsOn:[],expects:"a numeric result"}):s.push({id:"s1",tool:"llm_generate",args:{prompt:e},dependsOn:[],expects:"a direct answer"});return{goal:e,steps:s,finalStep:o}}verify(e){let t=e.match(/OUTPUT:\s*([\s\S]*?)(?:\n[A-Z]+:|$)/)?.[1]?.trim()??"",r=e.match(/EXPECTATION:\s*(.+)/)?.[1]?.trim()??"";return!t||t==="undefined"||t==="null"?JSON.stringify({passed:!1,reason:"empty output",confidence:.95}):/^error/i.test(t)?JSON.stringify({passed:!1,reason:"output is an error",confidence:.95}):/\b(numeric|number|sum|total|mean|count)\b/i.test(r)&&!/-?\d/.test(t)?JSON.stringify({passed:!1,reason:"expected a number, got none",confidence:.9}):t===t.toUpperCase()&&t.length>20&&/[A-Z]{4}/.test(t)?JSON.stringify({passed:!1,reason:"output restates the goal instead of answering it",confidence:.8}):JSON.stringify({passed:!0,reason:"output is non-empty and well-formed",confidence:.7})}generate(e){for(let[r,s]of Object.entries(this.script.generations??{}))if(e.includes(r))return s;let t=e.match(/CONTENT:\n([\s\S]*)/)?.[1]?.trim();return t?(t.split(/(?<=[.!?])\s/)[0]??t).slice(0,200):`[mock] ${e.slice(0,120)}`}};function Me(n){let e=n.match(/([\d.]+)\s*%\s*of\s*([\d.,]+)/i);if(e)return`${e[1]} / 100 * ${e[2].replace(/,/g,"")}`;let t=n.match(/([-\d.()+*/%^\s]{3,})/)?.[1]?.trim();return t&&/\d/.test(t)?t:"0"}var ie=n=>(typeof process<"u"?process.env?.[n]:void 0)??"",A=class{name;model;apiKey;baseUrl;constructor(e=ie("OPENROUTER_MODEL")||"anthropic/claude-sonnet-4.5",t=ie("OPENROUTER_API_KEY"),r="https://openrouter.ai/api/v1"){if(this.model=e,this.apiKey=t,this.baseUrl=r,!this.apiKey)throw new Error("no OpenRouter API key (set OPENROUTER_API_KEY, or pass one in)");this.name=`openrouter:${this.model}`}async complete(e,t={}){let r=await fetch(`${this.baseUrl}/chat/completions`,{method:"POST",headers:{Authorization:`Bearer ${this.apiKey}`,"Content-Type":"application/json"},body:JSON.stringify({model:this.model,messages:e,temperature:t.temperature??0,max_tokens:t.maxTokens??2048,...t.json?{response_format:{type:"json_object"}}:{}}),signal:t.signal});if(!r.ok)throw new Error(`openrouter ${r.status}: ${(await r.text()).slice(0,300)}`);let s=await r.json(),o=s.choices?.[0]?.message?.content;if(typeof o!="string")throw new Error("openrouter: empty completion");return{text:o,promptTokens:s.usage?.prompt_tokens??0,completionTokens:s.usage?.completion_tokens??0}}};var z=class{llm;planner;executor;verifier;replanner;registry;config;constructor(e,t,r={}){this.registry=e,this.config=r,this.llm=new N(t);let s=r.maxSteps??12;this.planner=new T(this.llm,e,{maxSteps:s,maxRepairs:r.maxPlanRepairs,systemPrompt:r.plannerSystemPrompt}),this.executor=new M(e,this.llm,{concurrency:r.concurrency??4,maxStepRetries:r.maxStepRetries??2,stepTimeoutMs:r.stepTimeoutMs??3e4}),this.verifier=new E(this.llm,r.verifierMode??"full",r.verifierSystemPrompt),this.replanner=new P(this.llm,e,s,r.replannerSystemPrompt)}async run(e){let t=new D(this.config.onEvent),r=this.config.maxReplans??2,s=new M(this.registry,this.llm,{concurrency:this.config.concurrency??4,maxStepRetries:this.config.maxStepRetries??2,stepTimeoutMs:this.config.stepTimeoutMs??3e4,emit:l=>t.emit(l)});t.emit({phase:"plan",level:"info",msg:`planning: ${e}`});let o=await this.planner.plan(e,(l,u)=>t.emit({phase:"validate",level:"warn",msg:l,data:u}));if(!o.plan)return t.emit({phase:"plan",level:"error",msg:"no valid plan produced",data:o.errors}),this.fail(e,t,o.errors.join("; "));let i=o.plan;t.emit({phase:"plan",level:"info",msg:`plan accepted: ${i.steps.length} steps (${o.attempts} attempt${o.attempts>1?"s":""})`,data:{plan:i,attempts:o.attempts}});let p,c=0,m="";for(;;){let l=await s.run(i,p),u=i.steps.map(y=>l.results.get(y.id)).filter(Boolean);if(this.config.verifySteps!==!1){t.emit({phase:"verify",level:"info",msg:"verifying steps"});for(let y of i.steps){let k=l.results.get(y.id);!k||k.status==="skipped"||(k.verdict=await this.verifier.verifyStep(y,k),k.verdict.passed||t.emit({phase:"verify",level:"warn",msg:`step ${y.id} failed verification: ${k.verdict.reason}`}))}}let a=l.results.get(i.finalStep),d=a?.output,f=u.some(y=>y.status==="failed"||y.status==="skipped"||y.verdict?.passed===!1),g;if(!f&&a?.status==="ok"&&(g=await this.verifier.verifyGoal(e,d),t.emit({phase:"verify",level:g.passed?"info":"warn",msg:`goal verdict: ${g.passed?"pass":"fail"} -- ${g.reason}`})),!f&&g?.passed)return t.emit({phase:"finish",level:"info",msg:"goal satisfied"}),{goal:e,success:!0,answer:d,plan:i,steps:u,replans:c,verdict:g,usage:this.llm.usage(),ms:t.elapsed(),events:t.all()};if(c>=r)return t.emit({phase:"finish",level:"error",msg:`replan budget exhausted (${r})`}),{goal:e,success:!1,answer:d,plan:i,steps:u,replans:c,verdict:g,usage:this.llm.usage(),ms:t.elapsed(),events:t.all()};c++,t.emit({phase:"replan",level:"warn",msg:`replan ${c}/${r}`});let h=await this.replanner.replan(e,i,l.results,g&&!g.passed?g.reason:void 0);if(m=h.diagnosis,!h.plan)return t.emit({phase:"replan",level:"error",msg:"replan failed",data:h.errors}),{goal:e,success:!1,answer:d,plan:i,steps:u,replans:c,verdict:g,usage:this.llm.usage(),ms:t.elapsed(),events:t.all()};p=Le(i,h.plan,l),i=h.plan,t.emit({phase:"replan",level:"info",msg:`new plan: ${i.steps.length} steps, reusing ${p.outputs.size} completed`,data:{plan:i,diagnosis:m,carried:[...p.outputs.keys()]}})}}fail(e,t,r){return{goal:e,success:!1,plan:{goal:e,steps:[],finalStep:""},steps:[],replans:0,verdict:{passed:!1,reason:r,confidence:1},usage:this.llm.usage(),ms:t.elapsed(),events:t.all()}}};function Le(n,e,t){let r=new Map(n.steps.map(i=>[i.id,i])),s=new Map,o=new Map;for(let i of e.steps){let p=r.get(i.id),c=t.results.get(i.id);!p||!c||c.status!=="ok"||p.tool===i.tool&&JSON.stringify(p.args)===JSON.stringify(i.args)&&(s.set(i.id,c),o.set(i.id,c.output))}return{results:s,outputs:o}}function Ae(n,e){return n.provider==="openrouter"?new A(n.model||void 0,e||void 0):new L({breakFirstAttempt:w.breakFirstAttempt})}function q(n,e){let t=H({workspace:e,httpFixtures:w.fixtures.http,allowNetwork:!1});return new O().registerAll(t.filter(r=>n.tools.includes(r.name)))}function X(n,e,t){return new z(q(n,e),Ae(n,t),{maxReplans:n.maxReplans,maxSteps:n.maxSteps,maxStepRetries:n.maxStepRetries,maxPlanRepairs:n.maxPlanRepairs,stepTimeoutMs:n.stepTimeoutMs,concurrency:n.concurrency,verifySteps:n.verifySteps,verifierMode:n.verifierMode,plannerSystemPrompt:n.plannerSystemPrompt||void 0,verifierSystemPrompt:n.verifierSystemPrompt||void 0,replannerSystemPrompt:n.replannerSystemPrompt||void 0})}function K(n,e=400){if(n===void 0)return"(none)";let t=typeof n=="string"?n:JSON.stringify(n);return t.length>e?`${t.slice(0,e)}...`:t}async function ae(n,e){let{variant:t,workspace:r}=e;await r.reset(U(t));let s={id:n.id,goal:n.goal,probes:n.probes,expectedReplans:n.expectReplans},o;try{o=await X(t,r,e.apiKey).run(n.goal)}catch(m){return{...s,passed:!1,reason:`orchestrator threw: ${m.message}`,planValid:!1,steps:0,replans:0,verifierCaught:0,ms:0,promptTokens:0,completionTokens:0,llmCalls:0,answer:"(none)",workspace:[]}}let i=[],p=o.success;p||i.push("run reported failure");let c=te(o.answer,n.expect);if(c.ok||(p=!1,i.push(c.why)),n.sideEffect)try{let m=await r.read(n.sideEffect.file);new RegExp(n.sideEffect.matches).test(m.trim())||(p=!1,i.push(`${n.sideEffect.file} contains "${m.trim()}", expected /${n.sideEffect.matches}/`))}catch{p=!1,i.push(`side-effect file ${n.sideEffect.file} was not written`)}return n.expectReplans!==void 0&&o.replans!==n.expectReplans&&(p=!1,i.push(`expected ${n.expectReplans} replan(s), observed ${o.replans}`)),{...s,passed:p,reason:p?c.why:i.join("; "),planValid:o.plan.steps.length>0,steps:o.steps.length,replans:o.replans,verifierCaught:o.events.filter(m=>m.phase==="verify"&&m.level==="warn").length,ms:o.ms,promptTokens:o.usage.promptTokens,completionTokens:o.usage.completionTokens,llmCalls:o.usage.calls,answer:K(o.answer),workspace:await r.snapshot(),run:e.includeRun?o:void 0}}function Ne(n){let e=Math.max(1,n.length),t=s=>n.reduce((o,i)=>o+s(i),0),r=n.filter(s=>s.passed).length;return{tasks:n.length,passed:r,successRate:r/e,planValidity:n.filter(s=>s.planValid).length/e,meanSteps:t(s=>s.steps)/e,replanRate:t(s=>s.replans)/e,verifierCaught:t(s=>s.verifierCaught),llmCallsPerTask:t(s=>s.llmCalls)/e,promptTokensPerTask:t(s=>s.promptTokens)/e,completionTokensPerTask:t(s=>s.completionTokens)/e,msPerTask:t(s=>s.ms)/e,totalMs:t(s=>s.ms)}}var pe=400;function Ft(){return{tools:q({...C,tools:[...b]},new x).list().map(e=>({name:e.name,description:e.description,mutating:!!e.mutating,costHint:e.costHint??"free",parameters:Object.entries(e.parameters).map(([t,r])=>({name:t,type:r.type,required:r.required!==!1,description:r.description}))})),tasks:w.tasks.map(e=>({id:e.id,goal:e.goal,probes:e.probes,expect:e.expect,sideEffect:e.sideEffect??null,expectReplans:e.expectReplans??null})),fixtures:{files:Object.entries(w.fixtures.files).map(([e,t])=>({path:e,content:t})),http:Object.keys(w.fixtures.http)},baselines:re,defaults:C,prompts:{planner:j,verifier:I,replanner:V}}}function Ut(n){return B(F(n))}async function Jt(n,e,t){let r=F(n),s=B(r).find(o=>o.id===e);if(!s)throw new Error(`unknown task "${e}"`);return ce(r,t),await ae(s,{variant:r,workspace:new x,apiKey:t,includeRun:!0})}async function Wt(n,e,t){let r=F(n),s=String(e??"").trim();if(!s)throw new Error("goal is required");if(s.length>pe)throw new Error(`goal is ${s.length} characters; the limit is ${pe}`);ce(r,t);let o=new x;await o.reset(U(r));let i=await X(r,o,t).run(s);return{run:i,answer:K(i.answer),workspace:await o.snapshot()}}function ce(n,e){if(n.provider==="openrouter"&&!e?.trim())throw new Error("the openrouter provider needs your own API key")}export{re as BASELINES,C as DEFAULT_VARIANT,w as SUITE,Ft as meta,F as normalizeVariant,Wt as runGoal,Jt as runHarnessTask,Ne as summarize,Ut as tasksOf};
+{{s1}}` }, dependsOn: ["s1"], expects: "a direct answer to the goal" });
+      final = "s2";
+    } else if (/[\d)]\s*[-+*/%]|percent|% of|calculate|compute/.test(g)) {
+      steps.push({ id: "s1", tool: "calculator", args: { expression: toExpression(goal) }, dependsOn: [], expects: "a numeric result" });
+    } else {
+      steps.push({ id: "s1", tool: "llm_generate", args: { prompt: goal }, dependsOn: [], expects: "a direct answer" });
+    }
+    return { goal, steps, finalStep: final };
+  }
+  verify(prompt) {
+    const out = prompt.match(/OUTPUT:\s*([\s\S]*?)(?:\n[A-Z]+:|$)/)?.[1]?.trim() ?? "";
+    const expects = prompt.match(/EXPECTATION:\s*(.+)/)?.[1]?.trim() ?? "";
+    if (!out || out === "undefined" || out === "null") {
+      return JSON.stringify({ passed: false, reason: "empty output", confidence: 0.95 });
+    }
+    if (/^error/i.test(out)) {
+      return JSON.stringify({ passed: false, reason: "output is an error", confidence: 0.95 });
+    }
+    if (/\b(numeric|number|sum|total|mean|count)\b/i.test(expects) && !/-?\d/.test(out)) {
+      return JSON.stringify({ passed: false, reason: "expected a number, got none", confidence: 0.9 });
+    }
+    if (out === out.toUpperCase() && out.length > 20 && /[A-Z]{4}/.test(out)) {
+      return JSON.stringify({ passed: false, reason: "output restates the goal instead of answering it", confidence: 0.8 });
+    }
+    return JSON.stringify({ passed: true, reason: "output is non-empty and well-formed", confidence: 0.7 });
+  }
+  generate(prompt) {
+    for (const [key, val] of Object.entries(this.script.generations ?? {})) {
+      if (prompt.includes(key)) return val;
+    }
+    const content = prompt.match(/CONTENT:\n([\s\S]*)/)?.[1]?.trim();
+    if (content) {
+      const first = content.split(/(?<=[.!?])\s/)[0] ?? content;
+      return first.slice(0, 200);
+    }
+    return `[mock] ${prompt.slice(0, 120)}`;
+  }
+};
+function toExpression(goal) {
+  const pct = goal.match(/([\d.]+)\s*%\s*of\s*([\d.,]+)/i);
+  if (pct) return `${pct[1]} / 100 * ${pct[2].replace(/,/g, "")}`;
+  const expr = goal.match(/([-\d.()+*/%^\s]{3,})/)?.[1]?.trim();
+  return expr && /\d/.test(expr) ? expr : "0";
+}
+
+// src/llm/openrouter.ts
+var env = (key) => (typeof process !== "undefined" ? process.env?.[key] : void 0) ?? "";
+var OpenRouterProvider = class {
+  name;
+  model;
+  apiKey;
+  baseUrl;
+  constructor(model = env("OPENROUTER_MODEL") || "anthropic/claude-sonnet-4.5", apiKey = env("OPENROUTER_API_KEY"), baseUrl = "https://openrouter.ai/api/v1") {
+    this.model = model;
+    this.apiKey = apiKey;
+    this.baseUrl = baseUrl;
+    if (!this.apiKey) {
+      throw new Error("no OpenRouter API key (set OPENROUTER_API_KEY, or pass one in)");
+    }
+    this.name = `openrouter:${this.model}`;
+  }
+  async complete(messages, opts = {}) {
+    const res = await fetch(`${this.baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${this.apiKey}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        model: this.model,
+        messages,
+        // temperature 0 by default. Planning isn't creative writing, and if a
+        // run fails I want to be able to reproduce it instead of just retrying
+        // and hoping for a different result.
+        temperature: opts.temperature ?? 0,
+        max_tokens: opts.maxTokens ?? 2048,
+        ...opts.json ? { response_format: { type: "json_object" } } : {}
+      }),
+      signal: opts.signal
+    });
+    if (!res.ok) {
+      throw new Error(`openrouter ${res.status}: ${(await res.text()).slice(0, 300)}`);
+    }
+    const body = await res.json();
+    const text = body.choices?.[0]?.message?.content;
+    if (typeof text !== "string") throw new Error("openrouter: empty completion");
+    return {
+      text,
+      promptTokens: body.usage?.prompt_tokens ?? 0,
+      completionTokens: body.usage?.completion_tokens ?? 0
+    };
+  }
+};
+
+// src/index.ts
+var Orchestrator = class {
+  llm;
+  planner;
+  executor;
+  verifier;
+  replanner;
+  registry;
+  config;
+  constructor(registry, provider, config = {}) {
+    this.registry = registry;
+    this.config = config;
+    this.llm = new InstrumentedProvider(provider);
+    const maxSteps = config.maxSteps ?? 12;
+    this.planner = new Planner(this.llm, registry, {
+      maxSteps,
+      maxRepairs: config.maxPlanRepairs,
+      systemPrompt: config.plannerSystemPrompt
+    });
+    this.executor = new Executor(registry, this.llm, {
+      concurrency: config.concurrency ?? 4,
+      maxStepRetries: config.maxStepRetries ?? 2,
+      stepTimeoutMs: config.stepTimeoutMs ?? 3e4
+    });
+    this.verifier = new Verifier(this.llm, config.verifierMode ?? "full", config.verifierSystemPrompt);
+    this.replanner = new Replanner(this.llm, registry, maxSteps, config.replannerSystemPrompt);
+  }
+  async run(goal) {
+    const tracer = new Tracer(this.config.onEvent);
+    const maxReplans = this.config.maxReplans ?? 2;
+    const executor = new Executor(this.registry, this.llm, {
+      concurrency: this.config.concurrency ?? 4,
+      maxStepRetries: this.config.maxStepRetries ?? 2,
+      stepTimeoutMs: this.config.stepTimeoutMs ?? 3e4,
+      emit: (e) => tracer.emit(e)
+    });
+    tracer.emit({ phase: "plan", level: "info", msg: `planning: ${goal}` });
+    const planned = await this.planner.plan(goal, (msg, data) => tracer.emit({ phase: "validate", level: "warn", msg, data }));
+    if (!planned.plan) {
+      tracer.emit({ phase: "plan", level: "error", msg: "no valid plan produced", data: planned.errors });
+      return this.fail(goal, tracer, planned.errors.join("; "));
+    }
+    let plan = planned.plan;
+    tracer.emit({
+      phase: "plan",
+      level: "info",
+      msg: `plan accepted: ${plan.steps.length} steps (${planned.attempts} attempt${planned.attempts > 1 ? "s" : ""})`,
+      // The whole plan, not a summary of it. A trace you cannot reconstruct the
+      // run from is decoration.
+      data: { plan, attempts: planned.attempts }
+    });
+    let carry;
+    let replans = 0;
+    let lastDiagnosis = "";
+    for (; ; ) {
+      const state = await executor.run(plan, carry);
+      const stepResults = plan.steps.map((s) => state.results.get(s.id)).filter(Boolean);
+      if (this.config.verifySteps !== false) {
+        tracer.emit({ phase: "verify", level: "info", msg: "verifying steps" });
+        for (const step of plan.steps) {
+          const r = state.results.get(step.id);
+          if (!r || r.status === "skipped") continue;
+          r.verdict = await this.verifier.verifyStep(step, r);
+          if (!r.verdict.passed) {
+            tracer.emit({
+              phase: "verify",
+              level: "warn",
+              msg: `step ${step.id} failed verification: ${r.verdict.reason}`
+            });
+          }
+        }
+      }
+      const finalResult = state.results.get(plan.finalStep);
+      const answer = finalResult?.output;
+      const stepsBad = stepResults.some(
+        (r) => r.status === "failed" || r.status === "skipped" || r.verdict?.passed === false
+      );
+      let verdict;
+      if (!stepsBad && finalResult?.status === "ok") {
+        verdict = await this.verifier.verifyGoal(goal, answer);
+        tracer.emit({
+          phase: "verify",
+          level: verdict.passed ? "info" : "warn",
+          msg: `goal verdict: ${verdict.passed ? "pass" : "fail"} -- ${verdict.reason}`
+        });
+      }
+      if (!stepsBad && verdict?.passed) {
+        tracer.emit({ phase: "finish", level: "info", msg: "goal satisfied" });
+        return {
+          goal,
+          success: true,
+          answer,
+          plan,
+          steps: stepResults,
+          replans,
+          verdict,
+          usage: this.llm.usage(),
+          ms: tracer.elapsed(),
+          events: tracer.all()
+        };
+      }
+      if (replans >= maxReplans) {
+        tracer.emit({ phase: "finish", level: "error", msg: `replan budget exhausted (${maxReplans})` });
+        return {
+          goal,
+          success: false,
+          answer,
+          plan,
+          steps: stepResults,
+          replans,
+          verdict,
+          usage: this.llm.usage(),
+          ms: tracer.elapsed(),
+          events: tracer.all()
+        };
+      }
+      replans++;
+      tracer.emit({ phase: "replan", level: "warn", msg: `replan ${replans}/${maxReplans}` });
+      const repaired = await this.replanner.replan(
+        goal,
+        plan,
+        state.results,
+        verdict && !verdict.passed ? verdict.reason : void 0
+      );
+      lastDiagnosis = repaired.diagnosis;
+      if (!repaired.plan) {
+        tracer.emit({ phase: "replan", level: "error", msg: "replan failed", data: repaired.errors });
+        return {
+          goal,
+          success: false,
+          answer,
+          plan,
+          steps: stepResults,
+          replans,
+          verdict,
+          usage: this.llm.usage(),
+          ms: tracer.elapsed(),
+          events: tracer.all()
+        };
+      }
+      carry = carryOver(plan, repaired.plan, state);
+      plan = repaired.plan;
+      tracer.emit({
+        phase: "replan",
+        level: "info",
+        msg: `new plan: ${plan.steps.length} steps, reusing ${carry.outputs.size} completed`,
+        data: { plan, diagnosis: lastDiagnosis, carried: [...carry.outputs.keys()] }
+      });
+    }
+  }
+  fail(goal, tracer, reason) {
+    return {
+      goal,
+      success: false,
+      plan: { goal, steps: [], finalStep: "" },
+      steps: [],
+      replans: 0,
+      verdict: { passed: false, reason, confidence: 1 },
+      usage: this.llm.usage(),
+      ms: tracer.elapsed(),
+      events: tracer.all()
+    };
+  }
+};
+function carryOver(oldPlan, newPlan, state) {
+  const oldById = new Map(oldPlan.steps.map((s) => [s.id, s]));
+  const results = /* @__PURE__ */ new Map();
+  const outputs = /* @__PURE__ */ new Map();
+  for (const step of newPlan.steps) {
+    const prev = oldById.get(step.id);
+    const res = state.results.get(step.id);
+    if (!prev || !res || res.status !== "ok") continue;
+    if (prev.tool !== step.tool) continue;
+    if (JSON.stringify(prev.args) !== JSON.stringify(step.args)) continue;
+    results.set(step.id, res);
+    outputs.set(step.id, res.output);
+  }
+  return { results, outputs };
+}
+
+// evals/harness.ts
+function makeProvider(variant, apiKey) {
+  if (variant.provider === "openrouter") {
+    return new OpenRouterProvider(variant.model || void 0, apiKey || void 0);
+  }
+  return new MockProvider({ breakFirstAttempt: SUITE.breakFirstAttempt });
+}
+function makeRegistry(variant, workspace) {
+  const all = builtinTools({
+    workspace,
+    httpFixtures: SUITE.fixtures.http,
+    // Not negotiable on the hosted harness. Goals are visitor-supplied, and a
+    // tool that will GET any URL handed to it is an open proxy.
+    allowNetwork: false
+  });
+  return new ToolRegistry().registerAll(all.filter((t) => variant.tools.includes(t.name)));
+}
+function orchestratorFor(variant, workspace, apiKey) {
+  return new Orchestrator(makeRegistry(variant, workspace), makeProvider(variant, apiKey), {
+    maxReplans: variant.maxReplans,
+    maxSteps: variant.maxSteps,
+    maxStepRetries: variant.maxStepRetries,
+    maxPlanRepairs: variant.maxPlanRepairs,
+    stepTimeoutMs: variant.stepTimeoutMs,
+    concurrency: variant.concurrency,
+    verifySteps: variant.verifySteps,
+    verifierMode: variant.verifierMode,
+    plannerSystemPrompt: variant.plannerSystemPrompt || void 0,
+    verifierSystemPrompt: variant.verifierSystemPrompt || void 0,
+    replannerSystemPrompt: variant.replannerSystemPrompt || void 0
+  });
+}
+function render(v, max = 400) {
+  if (v === void 0) return "(none)";
+  const s = typeof v === "string" ? v : JSON.stringify(v);
+  return s.length > max ? `${s.slice(0, max)}...` : s;
+}
+async function runTask(task, opts) {
+  const { variant, workspace } = opts;
+  await workspace.reset(fixturesFor(variant));
+  const base = {
+    id: task.id,
+    goal: task.goal,
+    probes: task.probes,
+    expectedReplans: task.expectReplans
+  };
+  let run;
+  try {
+    run = await orchestratorFor(variant, workspace, opts.apiKey).run(task.goal);
+  } catch (err) {
+    return {
+      ...base,
+      passed: false,
+      reason: `orchestrator threw: ${err.message}`,
+      planValid: false,
+      steps: 0,
+      replans: 0,
+      verifierCaught: 0,
+      ms: 0,
+      promptTokens: 0,
+      completionTokens: 0,
+      llmCalls: 0,
+      answer: "(none)",
+      workspace: []
+    };
+  }
+  const checks = [];
+  let ok = run.success;
+  if (!ok) checks.push("run reported failure");
+  const answerCheck = checkAnswer(run.answer, task.expect);
+  if (!answerCheck.ok) {
+    ok = false;
+    checks.push(answerCheck.why);
+  }
+  if (task.sideEffect) {
+    try {
+      const content = await workspace.read(task.sideEffect.file);
+      if (!new RegExp(task.sideEffect.matches).test(content.trim())) {
+        ok = false;
+        checks.push(`${task.sideEffect.file} contains "${content.trim()}", expected /${task.sideEffect.matches}/`);
+      }
+    } catch {
+      ok = false;
+      checks.push(`side-effect file ${task.sideEffect.file} was not written`);
+    }
+  }
+  if (task.expectReplans !== void 0 && run.replans !== task.expectReplans) {
+    ok = false;
+    checks.push(`expected ${task.expectReplans} replan(s), observed ${run.replans}`);
+  }
+  return {
+    ...base,
+    passed: ok,
+    reason: ok ? answerCheck.why : checks.join("; "),
+    planValid: run.plan.steps.length > 0,
+    steps: run.steps.length,
+    replans: run.replans,
+    // Counted from the trace, not from the final step list: after a replan the
+    // steps array describes the NEW plan, so the rejection that caused the
+    // replan would otherwise vanish from the metric meant to measure it.
+    verifierCaught: run.events.filter((e) => e.phase === "verify" && e.level === "warn").length,
+    ms: run.ms,
+    promptTokens: run.usage.promptTokens,
+    completionTokens: run.usage.completionTokens,
+    llmCalls: run.usage.calls,
+    answer: render(run.answer),
+    workspace: await workspace.snapshot(),
+    run: opts.includeRun ? run : void 0
+  };
+}
+function summarize(outcomes) {
+  const n = Math.max(1, outcomes.length);
+  const sum = (f) => outcomes.reduce((a, o) => a + f(o), 0);
+  const passed = outcomes.filter((o) => o.passed).length;
+  return {
+    tasks: outcomes.length,
+    passed,
+    successRate: passed / n,
+    planValidity: outcomes.filter((o) => o.planValid).length / n,
+    meanSteps: sum((o) => o.steps) / n,
+    replanRate: sum((o) => o.replans) / n,
+    verifierCaught: sum((o) => o.verifierCaught),
+    llmCallsPerTask: sum((o) => o.llmCalls) / n,
+    promptTokensPerTask: sum((o) => o.promptTokens) / n,
+    completionTokensPerTask: sum((o) => o.completionTokens) / n,
+    msPerTask: sum((o) => o.ms) / n,
+    totalMs: sum((o) => o.ms)
+  };
+}
+
+// web/browser.ts
+var MAX_GOAL_CHARS = 400;
+function meta() {
+  const registry = makeRegistry(
+    { ...DEFAULT_VARIANT, tools: [...ALL_TOOLS] },
+    new MemoryWorkspace()
+  );
+  return {
+    tools: registry.list().map((t) => ({
+      name: t.name,
+      description: t.description,
+      mutating: Boolean(t.mutating),
+      costHint: t.costHint ?? "free",
+      parameters: Object.entries(t.parameters).map(([name, p]) => ({
+        name,
+        type: p.type,
+        required: p.required !== false,
+        description: p.description
+      }))
+    })),
+    tasks: SUITE.tasks.map((t) => ({
+      id: t.id,
+      goal: t.goal,
+      probes: t.probes,
+      expect: t.expect,
+      sideEffect: t.sideEffect ?? null,
+      expectReplans: t.expectReplans ?? null
+    })),
+    fixtures: {
+      files: Object.entries(SUITE.fixtures.files).map(([path, content]) => ({ path, content })),
+      http: Object.keys(SUITE.fixtures.http)
+    },
+    baselines: BASELINES,
+    defaults: DEFAULT_VARIANT,
+    prompts: {
+      planner: SYSTEM,
+      verifier: SYSTEM2,
+      replanner: SYSTEM3
+    }
+  };
+}
+function tasksOf(rawVariant) {
+  return tasksFor(normalizeVariant(rawVariant));
+}
+async function runHarnessTask(rawVariant, taskId, apiKey) {
+  const variant = normalizeVariant(rawVariant);
+  const task = tasksFor(variant).find((t) => t.id === taskId);
+  if (!task) throw new Error(`unknown task "${taskId}"`);
+  requireKey(variant, apiKey);
+  return await runTask(task, {
+    variant,
+    workspace: new MemoryWorkspace(),
+    apiKey,
+    includeRun: true
+  });
+}
+async function runGoal(rawVariant, goal, apiKey) {
+  const variant = normalizeVariant(rawVariant);
+  const trimmed = String(goal ?? "").trim();
+  if (!trimmed) throw new Error("goal is required");
+  if (trimmed.length > MAX_GOAL_CHARS) {
+    throw new Error(`goal is ${trimmed.length} characters; the limit is ${MAX_GOAL_CHARS}`);
+  }
+  requireKey(variant, apiKey);
+  const workspace = new MemoryWorkspace();
+  await workspace.reset(fixturesFor(variant));
+  const run = await orchestratorFor(variant, workspace, apiKey).run(trimmed);
+  return { run, answer: render(run.answer), workspace: await workspace.snapshot() };
+}
+function requireKey(variant, apiKey) {
+  if (variant.provider === "openrouter" && !apiKey?.trim()) {
+    throw new Error("the openrouter provider needs your own API key");
+  }
+}
+export {
+  BASELINES,
+  DEFAULT_VARIANT,
+  SUITE,
+  meta,
+  normalizeVariant,
+  runGoal,
+  runHarnessTask,
+  summarize,
+  tasksOf
+};
+//# sourceMappingURL=engine.js.map
